@@ -174,8 +174,16 @@ fn launch(
         log_err(&log_path, &err);
         return Err(err);
     }
-    let onboarding_complete = center_settings(&center).onboarding_complete;
-    let mut urls = startup_urls(layout, &cli.urls, open_settings, onboarding_complete, port);
+    let launch_settings = center_settings(&center);
+    let onboarding_complete = launch_settings.onboarding_complete;
+    let mut urls = startup_urls(
+        layout,
+        &cli.urls,
+        open_settings,
+        onboarding_complete,
+        launch_settings.setup_wizard_version,
+        port,
+    );
     for pin in crate::shield::permanent_pin_startup_urls(&center_settings(&center).permanent_pins) {
         if !urls.iter().any(|url| url == &pin) {
             urls.push(pin);
@@ -206,6 +214,10 @@ fn launch(
     };
     let _ = fs::write(layout.welcomed_path(), b"1");
     write_apply_script_if_needed(layout, install_dir)?;
+    append_log(
+        &log_path,
+        &format!("chrome argv: {}", plan.args.join(" ")),
+    );
     append_log(&log_path, "browser process started");
     #[cfg(windows)]
     {
@@ -296,12 +308,19 @@ pub fn startup_urls(
     requested: &[String],
     open_settings: bool,
     onboarding_complete: bool,
+    setup_wizard_version: u32,
     port: u16,
 ) -> Vec<String> {
     let home = format!("http://127.0.0.1:{port}/");
     let welcome = format!("http://127.0.0.1:{port}/welcome");
+    let upgrade = format!("http://127.0.0.1:{port}/upgrade");
     if open_settings {
         let mut urls = vec![home];
+        urls.extend(requested.iter().cloned());
+        return urls;
+    }
+    if onboarding_complete && setup_wizard_version < crate::settings::SETUP_WIZARD_VERSION {
+        let mut urls = vec![upgrade];
         urls.extend(requested.iter().cloned());
         return urls;
     }
@@ -350,10 +369,22 @@ pub fn extension_dirs(layout: &Layout, settings: &Settings) -> Vec<String> {
     if webstore.join("manifest.json").is_file() {
         dirs.push(webstore.display().to_string());
     }
-    if let Ok(imported) = fs::read_dir(layout.extensions_root().join("imported")) {
+    if let Ok(imported) = fs::read_dir(layout.extensions_root()) {
         for entry in imported.flatten() {
-            if entry.path().join("manifest.json").is_file() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if (name.starts_with("brave-") || name == "imported")
+                && entry.path().join("manifest.json").is_file()
+            {
                 dirs.push(entry.path().display().to_string());
+            }
+            if name == "imported" {
+                if let Ok(children) = fs::read_dir(entry.path()) {
+                    for child in children.flatten() {
+                        if child.path().join("manifest.json").is_file() {
+                            dirs.push(child.path().display().to_string());
+                        }
+                    }
+                }
             }
         }
     }
@@ -391,6 +422,13 @@ pub fn build_launch_plan(
         extensions: &extensions,
         urls,
         incognito,
+        password_default: &settings.password_default,
+        memory_mode: &settings.memory_saver,
+        memory_minutes: privacy::memory_discard_minutes(
+            &settings.memory_saver,
+            detected_ram_bytes(),
+        ),
+        keep_awake: &settings.memory_keep_awake,
     };
     privacy::apply_profile_files(
         &layout.profile_dir(&profile),
@@ -512,11 +550,22 @@ mod tests {
         let policy = fs::read_to_string(layout.policy_path()).unwrap();
         assert!(policy.contains("force_balanced_enabled"));
         assert!(!policy.to_ascii_lowercase().contains("google.com"));
-        assert!(startup_urls(&layout, &[], true, true, 9)
+        assert!(startup_urls(&layout, &[], true, true, 2, 9)
             .iter()
             .any(|url| url.contains(":9/")));
-        assert!(startup_urls(&layout, &[], false, false, 9)
+        assert!(startup_urls(&layout, &[], false, false, 0, 9)
             .iter()
             .any(|url| url.ends_with("/welcome")));
+        assert!(startup_urls(&layout, &[], false, true, 1, 9)
+            .iter()
+            .any(|url| url.ends_with("/upgrade")));
     }
+}
+
+fn detected_ram_bytes() -> u64 {
+    #[cfg(windows)]
+    if let Some(bytes) = crate::winicon::total_physical_bytes() {
+        return bytes;
+    }
+    16 * 1024 * 1024 * 1024
 }

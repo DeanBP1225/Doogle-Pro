@@ -10,6 +10,35 @@ pub const INSTALL_DIR_NAME: &str = "DooglePro";
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\DooglePro";
 pub const APP_USER_MODEL_ID: &str = "Doogle.DooglePro";
 
+pub fn windows_application_manifest() -> &'static str {
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="Doogle.DooglePro" version="1.0.0.0" processorArchitecture="amd64"/>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+      <supportedOS Id="{1f676c76-80e1-4239-95bb-83d0f6d0da78}"/>
+      <supportedOS Id="{4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38}"/>
+      <supportedOS Id="{35138b9a-5d96-4fbd-8e2d-a2440225f93a}"/>
+    </application>
+  </compatibility>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+    </windowsSettings>
+  </application>
+</assembly>
+"#
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallLayout {
     pub root: PathBuf,
@@ -48,8 +77,7 @@ pub fn install_root(local_app_data: &Path) -> PathBuf {
     local_app_data.join(INSTALL_DIR_NAME)
 }
 
-pub fn layout_under(local_app_data: &Path) -> InstallLayout {
-    let root = install_root(local_app_data);
+pub fn layout_at(root: &Path) -> InstallLayout {
     InstallLayout {
         exe: root.join("DooglePro.exe"),
         setup: root.join("DoogleProSetup.exe"),
@@ -58,8 +86,134 @@ pub fn layout_under(local_app_data: &Path) -> InstallLayout {
         icon: root.join("assets").join("doogle.ico"),
         logo: root.join("assets").join("doogle.svg"),
         policies_script: root.join("scripts").join("install-policies.ps1"),
-        root,
+        root: root.to_path_buf(),
     }
+}
+
+pub fn layout_under(local_app_data: &Path) -> InstallLayout {
+    layout_at(&install_root(local_app_data))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupCommand {
+    pub silent: bool,
+    pub uninstall: bool,
+}
+
+pub fn parse_setup_command(args: &[String]) -> SetupCommand {
+    SetupCommand {
+        silent: args.iter().any(|arg| arg == "--silent"),
+        uninstall: args.iter().any(|arg| arg == "--uninstall"),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallRequest {
+    pub root: PathBuf,
+    pub desktop_shortcut: bool,
+    pub start_menu_shortcut: bool,
+    pub register_programs: bool,
+    pub import_brave: bool,
+    pub reset_wizard: bool,
+    pub searxng_url: String,
+    pub password_builtin: bool,
+    pub password_bitwarden: bool,
+    pub password_proton: bool,
+    pub password_default: String,
+}
+
+pub fn apply_quick_settings(settings: &mut crate::settings::Settings, request: &InstallRequest) {
+    settings.searxng_url = request.searxng_url.trim().to_string();
+    settings.password_builtin = request.password_builtin || request.password_default == "builtin";
+    settings.password_bitwarden = request.password_bitwarden || request.password_default == "bitwarden";
+    settings.password_proton = request.password_proton || request.password_default == "proton";
+    settings.password_default = request.password_default.clone();
+    if request.reset_wizard {
+        crate::settings::rerun_wizard_keep_bookmarks(settings);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegistryWrite {
+    pub key: String,
+    pub value: String,
+    pub data: String,
+}
+
+pub fn default_app_values(exe: &Path) -> Vec<RegistryWrite> {
+    let command = format!("\"{}\" \"%1\"", exe.display());
+    let icon = format!("{},0", exe.display());
+    vec![
+        RegistryWrite {
+            key: r"Software\RegisteredApplications".into(),
+            value: "Doogle Pro".into(),
+            data: r"Software\Clients\StartMenuInternet\DooglePro\Capabilities".into(),
+        },
+        RegistryWrite {
+            key: r"Software\Clients\StartMenuInternet\DooglePro".into(),
+            value: String::new(),
+            data: "Doogle Pro".into(),
+        },
+        RegistryWrite {
+            key: r"Software\Clients\StartMenuInternet\DooglePro\Capabilities".into(),
+            value: "ApplicationName".into(),
+            data: "Doogle Pro".into(),
+        },
+        RegistryWrite {
+            key: r"Software\Clients\StartMenuInternet\DooglePro\Capabilities".into(),
+            value: "ApplicationDescription".into(),
+            data: "Privacy-first browser. Zero Google. Zero Microsoft.".into(),
+        },
+        RegistryWrite {
+            key: r"Software\Clients\StartMenuInternet\DooglePro\Capabilities".into(),
+            value: "ApplicationIcon".into(),
+            data: icon,
+        },
+        RegistryWrite {
+            key: r"Software\Clients\StartMenuInternet\DooglePro\Capabilities\FileAssociations".into(),
+            value: ".html".into(),
+            data: "DoogleHTML".into(),
+        },
+        RegistryWrite {
+            key: r"Software\Clients\StartMenuInternet\DooglePro\Capabilities\FileAssociations".into(),
+            value: ".htm".into(),
+            data: "DoogleHTML".into(),
+        },
+        RegistryWrite {
+            key: r"Software\Clients\StartMenuInternet\DooglePro\Capabilities\URLAssociations".into(),
+            value: "http".into(),
+            data: "DoogleHTML".into(),
+        },
+        RegistryWrite {
+            key: r"Software\Clients\StartMenuInternet\DooglePro\Capabilities\URLAssociations".into(),
+            value: "https".into(),
+            data: "DoogleHTML".into(),
+        },
+        RegistryWrite {
+            key: r"Software\Classes\DoogleHTML".into(),
+            value: String::new(),
+            data: "Doogle HTML Document".into(),
+        },
+        RegistryWrite {
+            key: r"Software\Classes\DoogleHTML\DefaultIcon".into(),
+            value: String::new(),
+            data: exe.display().to_string(),
+        },
+        RegistryWrite {
+            key: r"Software\Classes\DoogleHTML\shell\open\command".into(),
+            value: String::new(),
+            data: command,
+        },
+    ]
+}
+
+pub fn brave_is_installed(local_app_data: &Path) -> bool {
+    local_app_data
+        .join("BraveSoftware")
+        .join("Brave-Browser")
+        .join("User Data")
+        .join("Default")
+        .is_dir()
 }
 
 pub fn start_menu_shortcut(roaming_app_data: &Path, layout: &InstallLayout) -> ShortcutSpec {
@@ -133,6 +287,48 @@ mod tests {
         assert!(entry.uninstall_string.contains("DoogleProSetup.exe"));
         assert!(entry.uninstall_string.contains("--uninstall"));
         assert_eq!(entry.display_version, "1.0.0");
+        let manifest = windows_application_manifest();
+        assert!(manifest.contains("level=\"asInvoker\""));
+        assert!(manifest.contains("uiAccess=\"false\""));
+        assert!(manifest.contains("{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"));
+        assert!(manifest.contains("{1f676c76-80e1-4239-95bb-83d0f6d0da78}"));
+        assert!(manifest.contains("{4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38}"));
+        assert!(manifest.contains("{35138b9a-5d96-4fbd-8e2d-a2440225f93a}"));
+        assert!(manifest.contains("PerMonitorV2"));
+        let command = parse_setup_command(&[
+            "DoogleProSetup.exe".into(),
+            "--silent".into(),
+            "--uninstall".into(),
+        ]);
+        assert!(command.silent && command.uninstall);
+        let mut settings = crate::settings::Settings::default();
+        settings.onboarding_complete = true;
+        settings.setup_wizard_version = 2;
+        settings.searxng_url = "https://old.example".into();
+        let request = InstallRequest {
+            root: PathBuf::from(r"D:\Apps\DooglePro"),
+            desktop_shortcut: true,
+            start_menu_shortcut: false,
+            register_programs: true,
+            import_brave: true,
+            reset_wizard: true,
+            searxng_url: String::new(),
+            password_builtin: false,
+            password_bitwarden: true,
+            password_proton: true,
+            password_default: "proton".into(),
+        };
+        apply_quick_settings(&mut settings, &request);
+        assert!(!settings.onboarding_complete);
+        assert_eq!(settings.setup_wizard_version, 0);
+        assert!(settings.searxng_url.is_empty());
+        assert_eq!(settings.password_default, "proton");
+        assert!(settings.password_proton);
+        assert!(!brave_is_installed(Path::new(r"C:\empty")));
+        let apps = default_app_values(&layout.exe);
+        assert!(apps.iter().any(|item| item.value == "Doogle Pro" && item.data.contains("Capabilities")));
+        assert!(apps.iter().any(|item| item.value == "https" && item.data == "DoogleHTML"));
+        assert!(apps.iter().any(|item| item.data.contains("DooglePro.exe") && item.data.contains("%1")));
         assert!(!entry.install_location.contains("portable"));
     }
 }

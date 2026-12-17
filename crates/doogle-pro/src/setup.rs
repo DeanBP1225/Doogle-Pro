@@ -1,8 +1,11 @@
-//! Per-user Doogle Pro installer. It copies the browser into
-//! `%LocalAppData%\DooglePro`, creates Start Menu and Desktop shortcuts, and
-//! registers an uninstaller. It does not ask for an administrator password.
-
 #![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(windows)]
+mod wizard;
+
+// Per-user Doogle Pro installer. It copies the browser into
+// `%LocalAppData%\DooglePro`, creates Start Menu and Desktop shortcuts, and
+// registers an uninstaller. It does not ask for an administrator password.
 
 fn main() {
     let code = real_main();
@@ -25,31 +28,50 @@ fn real_main() -> i32 {
 
 #[cfg(windows)]
 fn windows_main() -> i32 {
-    let uninstall = std::env::args().any(|arg| arg == "--uninstall");
-    if uninstall {
-        return uninstall_main();
-    }
-    if !ask("Install Doogle Pro for this Windows account?\n\nIt will be placed in LocalAppData\\DooglePro, with Start Menu and Desktop shortcuts. No administrator password is required.", "Doogle Pro Setup") {
-        return 0;
-    }
-    match install() {
-        Ok(exe) => {
-            if ask(
-                "Doogle Pro is installed.\n\nOpen it now?",
-                "Doogle Pro Setup",
-            ) {
-                let _ = std::process::Command::new(&exe).spawn();
+    let args: Vec<String> = std::env::args().collect();
+    let command = doogle_core::install::parse_setup_command(&args);
+    if command.uninstall {
+        return if command.silent {
+            match uninstall() {
+                Ok(()) => 0,
+                Err(_) => 1,
             }
-            0
-        }
-        Err(err) => {
-            tell(
-                &format!("Doogle Pro could not be installed.\n\n{err}"),
-                "Doogle Pro Setup",
-            );
-            1
-        }
+        } else {
+            uninstall_main()
+        };
     }
+    if command.silent {
+        let request = default_request();
+        return match perform_install(&request, |_, _| {}) {
+            Ok(_) => 0,
+            Err(_) => 1,
+        };
+    }
+    wizard::run()
+}
+
+#[cfg(windows)]
+pub(crate) fn default_request() -> doogle_core::install::InstallRequest {
+    let local = dirs_local().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    doogle_core::install::InstallRequest {
+        root: doogle_core::install::install_root(&local),
+        desktop_shortcut: true,
+        start_menu_shortcut: true,
+        register_programs: true,
+        import_brave: doogle_core::install::brave_is_installed(&local),
+        reset_wizard: false,
+        searxng_url: String::new(),
+        password_builtin: true,
+        password_bitwarden: false,
+        password_proton: false,
+        password_default: "builtin".into(),
+    }
+}
+
+#[cfg(windows)]
+pub(crate) struct InstallSummary {
+    pub exe: std::path::PathBuf,
+    pub text: String,
 }
 
 #[cfg(windows)]
@@ -76,11 +98,19 @@ fn uninstall_main() -> i32 {
 }
 
 #[cfg(windows)]
-fn install() -> Result<std::path::PathBuf, String> {
-    let local = dirs_local()?;
+pub(crate) fn perform_install(
+    request: &doogle_core::install::InstallRequest,
+    mut progress: impl FnMut(u8, &str),
+) -> Result<InstallSummary, String> {
+    progress(4, "Closing any running Doogle Pro");
+    let mut close = std::process::Command::new("taskkill");
+    close.args(["/IM", "DooglePro.exe", "/F"]);
+    doogle_core::process::hide_console_window(&mut close);
+    let _ = close.output();
     let roaming = dirs_roaming()?;
     let desktop = dirs_desktop()?;
-    let layout = doogle_core::install::layout_under(&local);
+    let layout = doogle_core::install::layout_at(&request.root);
+    progress(18, "Copying Doogle Pro");
     std::fs::create_dir_all(layout.root.join("assets")).map_err(|err| err.to_string())?;
     std::fs::create_dir_all(layout.root.join("scripts")).map_err(|err| err.to_string())?;
     let payload = browser_payload().ok_or_else(|| {
@@ -103,12 +133,53 @@ fn install() -> Result<std::path::PathBuf, String> {
         include_bytes!("../../../scripts/install-policies.ps1"),
     )
     .map_err(|err| err.to_string())?;
-    let start = doogle_core::install::start_menu_shortcut(&roaming, &layout);
-    let desk = doogle_core::install::desktop_shortcut(&desktop, &layout);
-    write_shortcut(&start)?;
-    write_shortcut(&desk)?;
-    write_uninstall_key(&doogle_core::install::uninstall_entry(&layout))?;
-    Ok(layout.exe)
+    progress(48, "Doogle Pro icon is embedded in the program");
+    let mut notes = Vec::new();
+    if request.start_menu_shortcut {
+        progress(58, "Creating the Start Menu shortcut");
+        write_shortcut(&doogle_core::install::start_menu_shortcut(&roaming, &layout))?;
+        notes.push("Start Menu shortcut".to_string());
+    }
+    if request.desktop_shortcut {
+        progress(66, "Creating the Desktop shortcut");
+        write_shortcut(&doogle_core::install::desktop_shortcut(&desktop, &layout))?;
+        notes.push("Desktop shortcut".to_string());
+    }
+    if request.register_programs {
+        progress(74, "Registering Default Apps and Add/Remove Programs");
+        write_uninstall_key(&doogle_core::install::uninstall_entry(&layout))?;
+        write_default_apps(&layout.exe)?;
+        notes.push("Apps list and Default Apps registration".to_string());
+    }
+    let data = roaming.join("DooglePro");
+    std::fs::create_dir_all(&data).map_err(|err| err.to_string())?;
+    if request.import_brave {
+        progress(84, "Importing Brave bookmarks and extensions");
+        let brave = doogle_core::brave::brave_user_data_dir(None);
+        let profile = brave.join("Default");
+        if profile.is_dir() {
+            let _ = doogle_core::brave::import_brave(&brave, Some("Default"), &data.join("profile").join("Default"));
+            let copied = doogle_core::brave::copy_user_extensions(&profile, &data.join("extensions"));
+            notes.push(format!("Brave import: {} extensions", copied.copied.len()));
+        } else {
+            notes.push("Brave profile was not found".into());
+        }
+    }
+    progress(94, "Saving preferences");
+    let settings_path = data.join("settings.json");
+    let mut settings = doogle_core::settings::Settings::load(&settings_path).unwrap_or_default();
+    doogle_core::install::apply_quick_settings(&mut settings, request);
+    settings.save(&settings_path)?;
+    progress(100, "Finished");
+    let text = format!(
+        "Installed to {}\n{}",
+        layout.root.display(),
+        notes.join("\n")
+    );
+    Ok(InstallSummary {
+        exe: layout.exe,
+        text,
+    })
 }
 
 #[cfg(windows)]
@@ -124,13 +195,58 @@ fn uninstall() -> Result<(), String> {
         r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\DooglePro",
         "/f",
     ]);
-    if layout.root.is_dir() {
-        for entry in std::fs::read_dir(&layout.root)
+    let _ = reg(&[
+        "delete",
+        r"HKCU\Software\RegisteredApplications",
+        "/v",
+        "Doogle Pro",
+        "/f",
+    ]);
+    let _ = reg(&[
+        "delete",
+        r"HKCU\Software\Clients\StartMenuInternet\DooglePro",
+        "/f",
+    ]);
+    let _ = reg(&[
+        "delete",
+        r"HKCU\Software\Classes\DoogleHTML",
+        "/f",
+    ]);
+    for root in uninstall_roots(&local) {
+        remove_install_tree(&root)?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn uninstall_roots(local: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut roots = Vec::new();
+    if let Ok(current) = std::env::current_exe() {
+        if let Some(parent) = current.parent() {
+            if parent.join("DooglePro.exe").is_file() {
+                roots.push(parent.to_path_buf());
+            }
+        }
+    }
+    if roots.is_empty() {
+        let fallback = doogle_core::install::install_root(local);
+        if fallback.join("DooglePro.exe").is_file() {
+            roots.push(fallback);
+        }
+    }
+    roots
+}
+
+#[cfg(windows)]
+fn remove_install_tree(root: &std::path::Path) -> Result<(), String> {
+    let setup = root.join("DoogleProSetup.exe");
+    if root.is_dir() {
+        for entry in std::fs::read_dir(root)
             .map_err(|err| err.to_string())?
             .flatten()
         {
             let path = entry.path();
-            if path == layout.setup {
+            if path == setup {
                 continue;
             }
             if path.is_dir() {
@@ -139,7 +255,20 @@ fn uninstall() -> Result<(), String> {
                 let _ = std::fs::remove_file(&path);
             }
         }
-        schedule_self_delete(&layout.root, &layout.setup)?;
+        schedule_self_delete(root, &setup)?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn write_default_apps(exe: &std::path::Path) -> Result<(), String> {
+    for item in doogle_core::install::default_app_values(exe) {
+        let key = format!(r"HKCU\{}", item.key);
+        if item.value.is_empty() {
+            reg(&["add", &key, "/ve", "/d", &item.data, "/f"])?;
+        } else {
+            reg(&["add", &key, "/v", &item.value, "/t", "REG_SZ", "/d", &item.data, "/f"])?;
+        }
     }
     Ok(())
 }

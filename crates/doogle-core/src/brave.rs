@@ -387,7 +387,7 @@ pub fn copy_user_extensions(profile: &Path, dest_root: &Path) -> CopyReport {
             });
             continue;
         }
-        let dest = dest_root.join("imported").join(&listed.id);
+        let dest = dest_root.join(format!("brave-{}", listed.id));
         if let Err(err) = copy_dir_readonly(&source, &dest) {
             skipped.push(SkippedExtension {
                 id: listed.id,
@@ -604,6 +604,9 @@ mod tests {
         assert_eq!(report.extensions.listed[0].version, "1.2.0");
         let copied = copy_user_extensions(&profile, &dir.join("ext"));
         assert_eq!(copied.copied.len(), 1);
+        assert!(copied.copied[0]
+            .path
+            .ends_with("brave-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
         assert!(copied.copied[0].path.join("manifest.json").is_file());
         assert!(copied
             .skipped

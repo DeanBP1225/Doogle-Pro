@@ -135,6 +135,7 @@ pub fn write_extension(dir: &Path, port: u16) -> Result<PathBuf, String> {
             "host_permissions": ["<all_urls>", "http://127.0.0.1/*"],
             "background": {"service_worker": "background.js"},
             "action": {"default_popup": "popup.html", "default_title": "Doogle Pro Privacy Shield"},
+            "chrome_url_overrides": {"newtab": "newtab.html"},
             "content_scripts": [{
                 "matches": ["http://*/*", "https://*/*"],
                 "js": ["content.js"],
@@ -151,8 +152,9 @@ pub fn write_extension(dir: &Path, port: u16) -> Result<PathBuf, String> {
     fs::write(
         dir.join("content.js"),
         format!(
-            r#"const selectors = [{selectors}];
-const phrases = ["reject all","deny all","only necessary","essential only","necessary only","decline all","refuse all","disagree","reject","decline","refuse","deny"];
+            r##"const selectors = [{selectors}];
+const phrases = ["reject all","deny all","only necessary","essential only","necessary only","decline all","refuse all","disagree"];
+const roots = "#onetrust-banner-sdk,#onetrust-consent-sdk,#CybotCookiebotDialog,#didomi-host,#didomi-popup,.qc-cmp2-container,#axeptio_overlay,[id*='cookie'],[class*='cookie-banner'],[id*='consent'],[class*='consent']";
 function label(el) {{
   return ((el.innerText || el.value || el.getAttribute("aria-label") || "") + "").replace(/\s+/g, " ").trim().toLowerCase();
 }}
@@ -160,25 +162,33 @@ function isReject(text) {{
   return phrases.some((phrase) => text === phrase || text.indexOf(phrase) !== -1);
 }}
 function dismiss() {{
-  let clicked = false;
-  document.querySelectorAll("button, [role='button'], input[type='button'], input[type='submit'], a").forEach((el) => {{
-    if (!clicked && isReject(label(el))) {{
-      el.click();
-      clicked = true;
-    }}
-  }});
-  if (!clicked) {{
-    selectors.forEach((selector) => {{
-      document.querySelectorAll(selector).forEach((el) => {{
-        if (el.tagName === "BUTTON" || el.getAttribute("role") === "button") el.click();
-        else el.style.setProperty("display", "none", "important");
-      }});
+  const zones = document.querySelectorAll(roots);
+  zones.forEach((zone) => {{
+    let clicked = false;
+    zone.querySelectorAll("button, [role='button'], input[type='button'], input[type='submit']").forEach((el) => {{
+      if (!clicked && isReject(label(el))) {{
+        el.click();
+        clicked = true;
+      }}
     }});
-  }}
+    if (!clicked) zone.style.setProperty("display", "none", "important");
+  }});
+  selectors.forEach((selector) => {{
+    document.querySelectorAll(selector).forEach((el) => {{
+      if (el.tagName === "BUTTON" && isReject(label(el))) el.click();
+    }});
+  }});
+}}
+let runs = 0;
+function later() {{
+  if (runs > 6) return;
+  runs += 1;
+  dismiss();
 }}
 dismiss();
-new MutationObserver(() => dismiss()).observe(document.documentElement, {{childList: true, subtree: true}});
-"#
+setTimeout(later, 800);
+setTimeout(later, 2200);
+"##
         ),
     )
     .map_err(|err| err.to_string())?;
@@ -312,6 +322,67 @@ document.getElementById("pin").onclick = async () => {{
         ),
     )
     .map_err(|err| err.to_string())?;
+    fs::write(
+        dir.join("newtab.html"),
+        format!(
+            r##"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>New Tab</title>
+<style>
+:root {{ --bg:#0b1220; --panel:#121a2b; --text:#e7f6ff; --muted:#93a4b8; --accent:#5a8a96; }}
+* {{ box-sizing:border-box; }}
+body {{ margin:0; min-height:100vh; background:var(--bg); color:var(--text); font:16px/1.4 Segoe UI,sans-serif; }}
+main {{ width:min(760px, calc(100% - 32px)); margin:0 auto; padding:64px 0; }}
+h1 {{ font-size:40px; margin:0 0 8px; letter-spacing:-0.04em; }}
+form {{ display:flex; gap:8px; margin:24px 0; }}
+input {{ flex:1; border:1px solid #1e3a4c; background:#0e1726; color:var(--text); border-radius:12px; padding:14px; font:inherit; }}
+button {{ border:0; border-radius:12px; background:var(--accent); color:#041016; font-weight:700; padding:0 16px; }}
+.tiles {{ display:grid; grid-template-columns:repeat(4,1fr); gap:10px; }}
+a.tile {{ display:block; padding:14px; border-radius:12px; background:var(--panel); color:var(--text); text-decoration:none; border:1px solid #1e3a4c; }}
+.pills {{ display:flex; gap:8px; margin-top:28px; }}
+.pill {{ border:1px solid #1e3a4c; border-radius:999px; padding:6px 10px; color:var(--muted); font-size:13px; text-decoration:none; }}
+</style></head><body><main>
+<h1>Doogle Pro</h1>
+<p id="tag" style="color:var(--muted)">Private search</p>
+<form id="search"><input id="q" placeholder="Search" autocomplete="off"><button type="submit">Search</button></form>
+<div class="tiles" id="tiles"></div>
+<div class="pills">
+<a class="pill" id="shield" href="http://127.0.0.1:{port}/">Privacy Shield</a>
+<a class="pill" id="memory" href="http://127.0.0.1:{port}/">Memory Saver</a>
+<a class="pill" href="http://127.0.0.1:{port}/">Control Center</a>
+</div>
+</main>
+<script>
+const port = {port};
+const root = document.documentElement;
+fetch("http://127.0.0.1:" + port + "/api/theme/live").then(r => r.json()).then(theme => {{
+  if (!theme) return;
+  root.style.setProperty("--bg", theme.frame || "#0b1220");
+  root.style.setProperty("--panel", theme.toolbar || "#121a2b");
+  root.style.setProperty("--text", theme.text || "#e7f6ff");
+  root.style.setProperty("--accent", theme.accent || "#5a8a96");
+}}).catch(() => {{}});
+fetch("http://127.0.0.1:" + port + "/api/speed-dial").then(r => r.json()).then(data => {{
+  const tiles = document.getElementById("tiles");
+  (data.tiles || []).forEach(tile => {{
+    const a = document.createElement("a");
+    a.className = "tile";
+    a.href = tile.url;
+    a.textContent = tile.title;
+    tiles.appendChild(a);
+  }});
+}}).catch(() => {{}});
+fetch("http://127.0.0.1:" + port + "/api/status").then(r => r.json()).then(status => {{
+  document.getElementById("shield").textContent = "Privacy Shield on";
+  document.getElementById("memory").textContent = "Memory Saver " + (status.memory_saver || "balanced");
+}}).catch(() => {{}});
+document.getElementById("search").addEventListener("submit", (event) => {{
+  event.preventDefault();
+  const q = document.getElementById("q").value;
+  location.href = "http://127.0.0.1:" + port + "/search?q=" + encodeURIComponent(q);
+}});
+</script></body></html>"##
+        ),
+    )
+    .map_err(|err| err.to_string())?;
     Ok(dir.to_path_buf())
 }
 
@@ -380,6 +451,11 @@ mod tests {
         let content = fs::read_to_string(written.join("content.js")).unwrap();
         assert!(content.contains("onetrust"));
         assert!(content.contains("reject all"));
+        assert!(content.contains("runs > 6"));
+        assert!(!content.contains("document.documentElement"));
+        assert!(manifest.contains("newtab.html"));
+        let newtab = fs::read_to_string(written.join("newtab.html")).unwrap();
+        assert!(newtab.contains("/search?q="));
         let background = fs::read_to_string(written.join("background.js")).unwrap();
         assert!(background.contains("pinned: true"));
         assert!(background.contains("8000"));

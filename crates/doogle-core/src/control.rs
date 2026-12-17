@@ -208,6 +208,9 @@ impl ControlCenter {
         if request.path == "/welcome" && request.method == "GET" {
             return Response::html(WELCOME.replace("__DOOGLE_TOKEN__", &self.token));
         }
+        if request.path == "/upgrade" && request.method == "GET" {
+            return Response::html(include_str!("../assets/upgrade.html").replace("__DOOGLE_TOKEN__", &self.token));
+        }
         if request.path == "/api/theme/live" && request.method == "GET" {
             return self.theme_live_response();
         }
@@ -219,6 +222,9 @@ impl ControlCenter {
         }
         if request.path == "/api/pins" && request.method == "GET" {
             return self.pins_response();
+        }
+        if request.path == "/api/speed-dial" && request.method == "GET" {
+            return self.speed_dial_response();
         }
         if request.path == "/api/privacy/allowlist" && request.method == "POST" {
             return self.post_allowlist(request);
@@ -243,6 +249,10 @@ impl ControlCenter {
             ("GET", "/api/pins") => self.pins_response(),
             ("POST", "/api/pins") => self.post_pins(request),
             ("POST", "/api/webstore") => self.post_webstore(),
+            ("POST", "/api/passwords") => self.post_passwords(request),
+            ("POST", "/api/memory") => self.post_memory(request),
+            ("GET", "/api/speed-dial") => self.speed_dial_response(),
+            ("POST", "/api/speed-dial") => self.post_speed_dial(request),
             ("POST", "/api/updates/check") => self.post_updates(),
             ("POST", "/api/blocking") => self.post_blocking(request),
             ("POST", "/api/brave/import") => self.post_brave(request),
@@ -305,6 +315,14 @@ impl ControlCenter {
             "theme": self.settings.theme,
             "onboarding_complete": self.settings.onboarding_complete,
             "keep_signed_in": self.settings.keep_signed_in,
+            "password_builtin": self.settings.password_builtin,
+            "password_bitwarden": self.settings.password_bitwarden,
+            "password_proton": self.settings.password_proton,
+            "password_default": self.settings.password_default,
+            "memory_saver": self.settings.memory_saver,
+            "memory_keep_awake": self.settings.memory_keep_awake,
+            "speed_dial": self.settings.speed_dial,
+            "setup_wizard_version": self.settings.setup_wizard_version,
             "permanent_pins": crate::shield::permanent_pin_startup_urls(&self.settings.permanent_pins),
             "toolbar_note": self.toolbar_note,
             "toolbar_explanation": themes::toolbar_theme_explanation(),
@@ -452,6 +470,7 @@ impl ControlCenter {
 
     fn post_onboarding_complete(&mut self) -> Response {
         self.settings.onboarding_complete = true;
+        self.settings.setup_wizard_version = crate::settings::SETUP_WIZARD_VERSION;
         if let Err(err) = self.settings.save(&self.layout.settings_path()) {
             return Response::json(500, json!({"ok": false, "error": err}));
         }
@@ -614,6 +633,100 @@ impl ControlCenter {
             return Response::json(500, json!({"ok": false, "error": err}));
         }
         self.pins_response()
+    }
+
+    fn speed_dial_response(&self) -> Response {
+        let mut response = Response::json(
+            200,
+            json!({"ok": true, "tiles": self.settings.speed_dial}),
+        );
+        response
+            .extra
+            .push(("Access-Control-Allow-Origin".into(), "*".into()));
+        response
+    }
+
+    fn post_passwords(&mut self, request: &Request) -> Response {
+        let body = json_body(request).unwrap_or(json!({}));
+        if let Some(value) = body.get("builtin").and_then(Value::as_bool) {
+            self.settings.password_builtin = value;
+        }
+        if let Some(value) = body.get("bitwarden").and_then(Value::as_bool) {
+            self.settings.password_bitwarden = value;
+        }
+        if let Some(value) = body.get("proton").and_then(Value::as_bool) {
+            self.settings.password_proton = value;
+        }
+        if let Some(value) = body.get("default").and_then(Value::as_str) {
+            if matches!(value, "builtin" | "bitwarden" | "proton") {
+                self.settings.password_default = value.to_string();
+            }
+        }
+        if self.settings.password_default == "bitwarden" {
+            self.settings.password_bitwarden = true;
+        }
+        if self.settings.password_default == "proton" {
+            self.settings.password_proton = true;
+        }
+        if self.settings.password_default == "builtin" {
+            self.settings.password_builtin = true;
+        }
+        if let Err(err) = self.settings.save(&self.layout.settings_path()) {
+            return Response::json(500, json!({"ok": false, "error": err}));
+        }
+        Response::json(
+            200,
+            json!({
+                "ok": true,
+                "builtin_popups": !crate::privacy::password_manager_clash(&self.settings.password_default)
+            }),
+        )
+    }
+
+    fn post_memory(&mut self, request: &Request) -> Response {
+        let body = json_body(request).unwrap_or(json!({}));
+        if let Some(mode) = body.get("mode").and_then(Value::as_str) {
+            if matches!(mode, "off" | "balanced" | "maximum") {
+                self.settings.memory_saver = mode.to_string();
+            }
+        }
+        if let Some(host) = body.get("add").and_then(Value::as_str) {
+            let host = crate::shield::registrable_site(host);
+            if !host.is_empty() && !self.settings.memory_keep_awake.iter().any(|item| item == &host)
+            {
+                self.settings.memory_keep_awake.push(host);
+            }
+        }
+        if let Some(host) = body.get("remove").and_then(Value::as_str) {
+            let host = crate::shield::registrable_site(host);
+            self.settings.memory_keep_awake.retain(|item| item != &host);
+        }
+        if let Err(err) = self.settings.save(&self.layout.settings_path()) {
+            return Response::json(500, json!({"ok": false, "error": err}));
+        }
+        Response::json(200, json!({"ok": true, "mode": self.settings.memory_saver}))
+    }
+
+    fn post_speed_dial(&mut self, request: &Request) -> Response {
+        let body = json_body(request).unwrap_or(json!({}));
+        if let (Some(title), Some(url)) = (
+            body.get("title").and_then(Value::as_str),
+            body.get("url").and_then(Value::as_str),
+        ) {
+            if let Some(url) = crate::shield::normalize_pin_url(url) {
+                self.settings.speed_dial.push(crate::settings::SpeedDial {
+                    title: title.chars().take(40).collect(),
+                    url,
+                });
+            }
+        }
+        if let Some(url) = body.get("remove").and_then(Value::as_str) {
+            self.settings.speed_dial.retain(|tile| tile.url != url);
+        }
+        if let Err(err) = self.settings.save(&self.layout.settings_path()) {
+            return Response::json(500, json!({"ok": false, "error": err}));
+        }
+        self.speed_dial_response()
     }
 
     fn post_webstore(&mut self) -> Response {

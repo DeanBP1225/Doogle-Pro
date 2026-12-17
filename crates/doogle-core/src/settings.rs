@@ -12,6 +12,7 @@ pub const DEFAULT_LOCAL_PORT: u16 = 47331;
 pub const DEFAULT_THEME: &str = "bob-hud-dark";
 pub const DEFAULT_PROFILE: &str = "Default";
 pub const DEFAULT_CHANNEL: &str = "beta";
+pub const SETUP_WIZARD_VERSION: u32 = 2;
 
 fn default_schema() -> u32 {
     1
@@ -72,6 +73,45 @@ pub struct Settings {
     /// Tabs that reopen pinned at the left on every start.
     #[serde(default)]
     pub permanent_pins: Vec<String>,
+    /// Welcome / what's-new wizard generation. Older installs are below 2.
+    #[serde(default)]
+    pub setup_wizard_version: u32,
+    #[serde(default = "default_true")]
+    pub password_builtin: bool,
+    #[serde(default)]
+    pub password_bitwarden: bool,
+    #[serde(default)]
+    pub password_proton: bool,
+    #[serde(default = "default_password")]
+    pub password_default: String,
+    #[serde(default = "default_memory")]
+    pub memory_saver: String,
+    #[serde(default)]
+    pub memory_keep_awake: Vec<String>,
+    #[serde(default)]
+    pub speed_dial: Vec<SpeedDial>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SpeedDial {
+    pub title: String,
+    pub url: String,
+}
+
+fn default_password() -> String {
+    "builtin".into()
+}
+fn default_memory() -> String {
+    "balanced".into()
+}
+
+pub fn needs_finish_setup(settings: &Settings) -> bool {
+    settings.setup_wizard_version < SETUP_WIZARD_VERSION
+}
+
+pub fn rerun_wizard_keep_bookmarks(settings: &mut Settings) {
+    settings.onboarding_complete = false;
+    settings.setup_wizard_version = 0;
 }
 
 impl Default for Settings {
@@ -93,6 +133,14 @@ impl Default for Settings {
             onboarding_complete: false,
             keep_signed_in: Vec::new(),
             permanent_pins: Vec::new(),
+            setup_wizard_version: 0,
+            password_builtin: true,
+            password_bitwarden: false,
+            password_proton: false,
+            password_default: default_password(),
+            memory_saver: default_memory(),
+            memory_keep_awake: Vec::new(),
+            speed_dial: Vec::new(),
         }
     }
 }
@@ -163,6 +211,9 @@ mod tests {
         assert_eq!(settings.update_channel, "beta");
         assert_eq!(settings.loopback_port(), DEFAULT_LOCAL_PORT);
         assert!(!settings.onboarding_complete);
+        assert!(needs_finish_setup(&settings));
+        assert_eq!(settings.password_default, "builtin");
+        assert_eq!(settings.memory_saver, "balanced");
         assert!(!format!("{settings:?}").contains("192.168."));
     }
 
@@ -183,6 +234,22 @@ mod tests {
         let again = Settings::load(&path).unwrap();
         assert_eq!(again.searxng_url, "https://search.example");
         assert_eq!(again.schema, 1);
+    }
+
+    #[test]
+    fn older_install_reopens_finish_setup_without_clearing_other_settings() {
+        let mut settings = Settings::default();
+        settings.onboarding_complete = true;
+        settings.setup_wizard_version = 1;
+        settings.searxng_url = "https://search.example".into();
+        assert!(needs_finish_setup(&settings));
+        rerun_wizard_keep_bookmarks(&mut settings);
+        assert!(!settings.onboarding_complete);
+        assert_eq!(settings.setup_wizard_version, 0);
+        assert_eq!(settings.searxng_url, "https://search.example");
+        settings.setup_wizard_version = SETUP_WIZARD_VERSION;
+        settings.onboarding_complete = true;
+        assert!(!needs_finish_setup(&settings));
     }
 
     #[test]

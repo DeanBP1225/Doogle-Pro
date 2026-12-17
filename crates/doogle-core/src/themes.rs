@@ -78,7 +78,7 @@ static BUILTIN_THEMES: [ThemePack; 3] = [
             bookmark_text: rgb(165, 243, 252),
             ntp_background: rgb(7, 11, 20),
             ntp_text: rgb(224, 242, 254),
-            button_background: rgb(34, 211, 238),
+            button_background: rgb(72, 118, 128),
             omnibox_background: rgb(15, 23, 42),
             omnibox_text: rgb(240, 249, 255),
         },
@@ -269,8 +269,8 @@ mod tests {
         let bob = theme_by_id(ThemeId::BobHudDark);
         assert_eq!(bob.name, "BOB HUD Dark");
         assert!(bob.colors.frame.0 + bob.colors.frame.1 + bob.colors.frame.2 < 120);
-        assert!(bob.colors.button_background.1 > 180 && bob.colors.button_background.2 > 180);
-        assert!(bob.colors.button_background.0 < 80);
+        assert!(bob.colors.button_background.1 < 160 && bob.colors.button_background.2 < 160);
+        assert!(bob.colors.button_background.1 > bob.colors.button_background.0);
         let midnight = theme_by_id(ThemeId::DoogleMidnight);
         assert!(midnight.colors.frame.2 > midnight.colors.frame.0);
         assert!(midnight.colors.button_background.2 > 200);

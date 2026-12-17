@@ -109,7 +109,7 @@
     const headers = { "Content-Type": "application/json", "X-Doogle-Token": token };
     const panel = document.getElementById("panel");
     const message = document.getElementById("message");
-    const titles = ["Theme", "Import", "Search", "Start"];
+    const titles = ["Theme", "Import", "Search", "Passwords", "Start"];
     let step = 0;
     let themes = [];
     let selected = "bob-hud-dark";
@@ -152,6 +152,7 @@
       if (step === 0) renderTheme();
       else if (step === 1) renderImport();
       else if (step === 2) renderSearch();
+      else if (step === 3) renderPasswords();
       else renderFinish();
     }
     function renderTheme() {
@@ -278,6 +279,36 @@
       panel.appendChild(input);
       panel.appendChild(nav(true));
     }
+    function renderPasswords() {
+      const h = document.createElement("h2");
+      h.textContent = "Password manager";
+      const p = document.createElement("p");
+      p.className = "sub";
+      p.textContent = "Turn on as many as you want. The default is the one that saves and fills passwords. If Bitwarden or Proton Pass is the default, Doogle turns off the built-in save prompts so they do not compete.";
+      panel.appendChild(h);
+      panel.appendChild(p);
+      [["builtin", "Doogle Pro built-in", true], ["bitwarden", "Bitwarden / Vaultwarden", false], ["proton", "Proton Pass", false]].forEach(function (item) {
+        const label = document.createElement("label");
+        label.className = "sub";
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.id = "pm-" + item[0];
+        box.checked = item[2];
+        label.appendChild(box);
+        label.appendChild(document.createTextNode(" " + item[1]));
+        panel.appendChild(label);
+      });
+      const select = document.createElement("select");
+      select.id = "pm-default";
+      [["builtin", "Doogle Pro built-in"], ["bitwarden", "Bitwarden"], ["proton", "Proton Pass"]].forEach(function (item) {
+        const option = document.createElement("option");
+        option.value = item[0];
+        option.textContent = item[1];
+        select.appendChild(option);
+      });
+      panel.appendChild(select);
+      panel.appendChild(nav(true));
+    }
     function renderFinish() {
       const h = document.createElement("h2");
       h.textContent = "Finish and start browsing";
@@ -287,7 +318,7 @@
       const row = document.createElement("div");
       row.className = "row";
       row.appendChild(button("Start browsing", "primary", finish));
-      row.appendChild(button("Back", "", function () { step = 2; render(); }));
+      row.appendChild(button("Back", "", function () { step = 3; render(); }));
       panel.appendChild(h);
       panel.appendChild(p);
       panel.appendChild(row);
@@ -296,11 +327,21 @@
       const row = document.createElement("div");
       row.className = "row";
       if (back) row.appendChild(button("Back", "", function () { step -= 1; render(); }));
-      row.appendChild(button(step === 2 ? "Review" : "Continue", "primary", function () {
-        if (step === 2) saveSearch().then(function () { step += 1; render(); }).catch(function (err) { say(err.message); });
-        else { step += 1; render(); }
+      row.appendChild(button("Continue", "primary", function () {
+        const next = function () { step += 1; render(); };
+        if (step === 2) saveSearch().then(next).catch(function (err) { say(err.message); });
+        else if (step === 3) savePasswords().then(next).catch(function (err) { say(err.message); });
+        else next();
       }));
       return row;
+    }
+    function savePasswords() {
+      return api("/api/passwords", {
+        builtin: document.getElementById("pm-builtin").checked,
+        bitwarden: document.getElementById("pm-bitwarden").checked,
+        proton: document.getElementById("pm-proton").checked,
+        default: document.getElementById("pm-default").value
+      });
     }
     function saveSearch() {
       const url = searchMode === "searxng" ? document.getElementById("searx").value : "";

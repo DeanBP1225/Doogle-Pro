@@ -28,7 +28,13 @@ pub fn hardened_switches(hardware_acceleration: bool) -> Vec<String> {
         "--no-service-autorun".to_string(),
         "--disable-search-engine-collection".to_string(),
         "--force-webrtc-ip-handling-policy=disable_non_proxied_udp".to_string(),
-        "--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,InterestFeedContentSuggestions,AutofillServerCommunication,CertificateTransparencyComponentUpdater,SafeBrowsing,SafeBrowsingEnhancedProtection,PrivacySandboxAdsAPIs,IdleDetection".to_string(),
+        format!(
+            "--disable-features={}",
+            merge_disabled_features(
+                "Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,InterestFeedContentSuggestions,AutofillServerCommunication,CertificateTransparencyComponentUpdater,SafeBrowsing,SafeBrowsingEnhancedProtection,PrivacySandboxAdsAPIs,IdleDetection",
+                &["DisableLoadExtensionCommandLineSwitch"],
+            )
+        ),
         "--enable-features=HttpsFirstBalancedMode,GlobalPrivacyControl".to_string(),
         "--start-maximized".to_string(),
     ];
@@ -50,6 +56,54 @@ pub struct LaunchInput<'a> {
     pub extensions: &'a [String],
     pub urls: &'a [String],
     pub incognito: bool,
+    pub password_default: &'a str,
+    pub memory_mode: &'a str,
+    pub memory_minutes: u32,
+    pub keep_awake: &'a [String],
+}
+
+pub fn merge_disabled_features(existing: &str, extra: &[&str]) -> String {
+    let mut parts: Vec<String> = existing
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect();
+    for feature in extra {
+        if !parts.iter().any(|part| part == feature) {
+            parts.push((*feature).to_string());
+        }
+    }
+    parts.join(",")
+}
+
+pub fn password_manager_clash(default_manager: &str) -> bool {
+    matches!(default_manager, "bitwarden" | "proton")
+}
+
+pub fn memory_discard_minutes(mode: &str, total_bytes: u64) -> u32 {
+    match mode {
+        "off" => 0,
+        "maximum" => 5,
+        _ => {
+            let gb = total_bytes / (1024 * 1024 * 1024);
+            if gb >= 32 {
+                60
+            } else if gb < 16 {
+                15
+            } else {
+                30
+            }
+        }
+    }
+}
+
+pub fn memory_state(mode: &str) -> i64 {
+    if mode == "off" {
+        0
+    } else {
+        2
+    }
 }
 
 pub fn chromium_args(input: &LaunchInput<'_>) -> Vec<String> {
@@ -106,10 +160,16 @@ pub fn managed_policy(input: &LaunchInput<'_>) -> Value {
 
 pub fn preference_overlay(input: &LaunchInput<'_>) -> Value {
     let startup = if input.restore_on_startup { 1 } else { 5 };
+    let builtin_passwords = !password_manager_clash(input.password_default);
+    let exceptions: Vec<String> = input
+        .keep_awake
+        .iter()
+        .map(|host| format!("https://{host}"))
+        .collect();
     json!({
         "enable_do_not_track": true,
         "https_only_mode_enabled": true,
-        "credentials_enable_service": false,
+        "credentials_enable_service": builtin_passwords,
         "safebrowsing": {"enabled": false, "enhanced": false},
         "search": {"suggest_enabled": false},
         "signin": {"allowed": false, "allowed_on_next_startup": false},
@@ -121,7 +181,21 @@ pub fn preference_overlay(input: &LaunchInput<'_>) -> Value {
         "profile": {
             "cookie_controls_mode": 1,
             "block_third_party_cookies": true,
+            "password_manager_enabled": builtin_passwords,
             "name": input.profile_directory
+        },
+        "password_manager": {
+            "biometric_authentication_before_filling": builtin_passwords
+        },
+        "performance_tuning": {
+            "high_efficiency_mode": {
+                "state": memory_state(input.memory_mode),
+                "time_before_discard_in_minutes": input.memory_minutes,
+                "aggressiveness": if input.memory_mode == "maximum" { 2 } else { 0 }
+            },
+            "tab_discarding": {
+                "exceptions": exceptions
+            }
         },
         "privacy_sandbox": {"apis_enabled": false, "apis_enabled_v2": false},
         "extensions": {"ui": {"developer_mode": true}},
@@ -198,6 +272,10 @@ mod tests {
             extensions: &[],
             urls: &[],
             incognito: false,
+            password_default: "builtin",
+            memory_mode: "balanced",
+            memory_minutes: 30,
+            keep_awake: &[],
         }
     }
 
@@ -260,6 +338,35 @@ mod tests {
         let args = chromium_args(&launch);
         assert!(args.iter().any(|arg| arg.starts_with("--user-data-dir=")));
         assert!(!args.iter().any(|arg| arg.contains("WebView2")));
+        let disabled = args
+            .iter()
+            .find(|arg| arg.starts_with("--disable-features="))
+            .unwrap();
+        assert_eq!(
+            args.iter()
+                .filter(|arg| arg.starts_with("--disable-features="))
+                .count(),
+            1
+        );
+        assert!(disabled.contains("Translate"));
+        assert!(disabled.contains("DisableLoadExtensionCommandLineSwitch"));
+        assert!(!joined.contains("BackForwardCache"));
+        assert_eq!(prefs["credentials_enable_service"], true);
+        assert_eq!(prefs["profile"]["password_manager_enabled"], true);
+        assert_eq!(
+            prefs["password_manager"]["biometric_authentication_before_filling"],
+            true
+        );
+        let mut clash = input(&dir);
+        clash.password_default = "bitwarden";
+        let clash_prefs = preference_overlay(&clash);
+        assert_eq!(clash_prefs["credentials_enable_service"], false);
+        assert_eq!(clash_prefs["profile"]["password_manager_enabled"], false);
+        assert_eq!(memory_discard_minutes("balanced", 32 * 1024 * 1024 * 1024), 60);
+        assert_eq!(memory_discard_minutes("balanced", 8 * 1024 * 1024 * 1024), 15);
+        assert_eq!(memory_discard_minutes("maximum", 64 * 1024 * 1024 * 1024), 5);
+        assert_eq!(memory_state("off"), 0);
+        assert_eq!(memory_state("balanced"), 2);
     }
 
     #[test]

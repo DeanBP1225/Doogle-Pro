@@ -32,6 +32,18 @@ struct Watch {
 
 static WATCH: OnceLock<Mutex<Option<Watch>>> = OnceLock::new();
 
+pub fn total_physical_bytes() -> Option<u64> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    unsafe {
+        let mut status = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        GlobalMemoryStatusEx(&mut status).ok()?;
+        Some(status.ullTotalPhys)
+    }
+}
+
 pub fn paint_browser_icons(
     stop: Arc<AtomicBool>,
     browser_pid: u32,

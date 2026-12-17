@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Finish setup</title>
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'">
+  <style>
+    body { margin:0; background:#0b1220; color:#e7f6ff; font:16px/1.45 Segoe UI,sans-serif; }
+    main { width:min(720px, calc(100% - 32px)); margin:48px auto; }
+    section { border:1px solid #1e3a4c; border-radius:16px; padding:18px; margin:14px 0; }
+    button { background:#5a8a96; color:#041016; border:0; border-radius:10px; padding:10px 14px; font-weight:700; cursor:pointer; }
+    label { display:block; margin:8px 0; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Finish setup</h1>
+  <p>Your bookmarks and settings are still here. This update adds a password manager choice and one-click Brave import.</p>
+  <section>
+    <h2>Import Brave extensions and bookmarks</h2>
+    <p>Brave's files are only read. Compatible unpacked extensions, including Bitwarden when it is installed there, are copied into Doogle Pro.</p>
+    <button id="brave" type="button">Import Brave extensions and bookmarks</button>
+    <p id="brave-status"></p>
+  </section>
+  <section>
+    <h2>Password manager</h2>
+    <label><input id="builtin" type="checkbox" checked> Doogle Pro built-in, with Windows Hello or PIN</label>
+    <label><input id="bitwarden" type="checkbox"> Bitwarden / Vaultwarden</label>
+    <label><input id="proton" type="checkbox"> Proton Pass</label>
+    <label>Default
+      <select id="default">
+        <option value="builtin">Doogle Pro built-in</option>
+        <option value="bitwarden">Bitwarden</option>
+        <option value="proton">Proton Pass</option>
+      </select>
+    </label>
+    <button id="save" type="button">Save password manager</button>
+  </section>
+  <button id="done" type="button">Continue browsing</button>
+  <p id="status"></p>
+</main>
+<script id="boot" type="application/json">{"token":"__DOOGLE_TOKEN__"}</script>
+<script>
+const token = JSON.parse(document.getElementById("boot").textContent).token;
+const headers = { "Content-Type": "application/json", "X-Doogle-Token": token };
+async function api(path, body) {
+  const response = await fetch(path, { method: "POST", headers, body: JSON.stringify(body || {}) });
+  const data = await response.json();
+  if (!response.ok || data.ok === false) throw new Error(data.error || "Request failed");
+  return data;
+}
+document.getElementById("brave").onclick = () => {
+  document.getElementById("brave-status").textContent = "Reading Brave…";
+  api("/api/import", { source: "brave" }).then(data => {
+    document.getElementById("brave-status").textContent = data.message || "Imported.";
+  }).catch(err => { document.getElementById("brave-status").textContent = err.message; });
+};
+document.getElementById("save").onclick = () => {
+  api("/api/passwords", {
+    builtin: document.getElementById("builtin").checked,
+    bitwarden: document.getElementById("bitwarden").checked,
+    proton: document.getElementById("proton").checked,
+    default: document.getElementById("default").value
+  }).then(() => { document.getElementById("status").textContent = "Saved. Built-in save prompts follow the default you picked."; });
+};
+document.getElementById("done").onclick = () => {
+  api("/api/onboarding/complete", {}).then(() => { location.href = "/"; });
+};
+</script>
+</body>
+</html>

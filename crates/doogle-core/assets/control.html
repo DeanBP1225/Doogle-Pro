@@ -166,6 +166,32 @@
         <ul id="exts"></ul>
       </section>
       <section style="margin-top:14px">
+        <h2>Password manager</h2>
+        <label class="check"><input id="pm-builtin" type="checkbox"> Doogle Pro built-in with Windows Hello or PIN</label>
+        <label class="check"><input id="pm-bitwarden" type="checkbox"> Bitwarden / Vaultwarden</label>
+        <label class="check"><input id="pm-proton" type="checkbox"> Proton Pass</label>
+        <label for="pm-default">Default</label>
+        <select id="pm-default">
+          <option value="builtin">Doogle Pro built-in</option>
+          <option value="bitwarden">Bitwarden</option>
+          <option value="proton">Proton Pass</option>
+        </select>
+        <div class="row"><button class="primary" id="pm-save" type="button">Save password manager</button></div>
+      </section>
+      <section style="margin-top:14px">
+        <h2>Memory Saver</h2>
+        <p class="sub">Background tabs freeze before they are discarded, so coming back is instant. Pinned tabs, permanently pinned tabs, and tabs playing audio stay awake. Hardware acceleration and back-forward cache stay on.</p>
+        <label for="memory-mode">Mode</label>
+        <select id="memory-mode">
+          <option value="off">Off</option>
+          <option value="balanced">Balanced</option>
+          <option value="maximum">Maximum</option>
+        </select>
+        <input id="awake-host" type="text" placeholder="home.example" spellcheck="false">
+        <div class="row"><button class="primary" id="memory-save" type="button">Save memory saver</button></div>
+        <ul id="awake-list"></ul>
+      </section>
+      <section style="margin-top:14px">
         <h2>Keep me signed in</h2>
         <p class="sub">Third-party cookies stay blocked. Other sites are wiped after their last tab closes and again at startup. Add a site here when it should stay signed in.</p>
         <input id="keep-host" type="text" placeholder="mail.google.com" spellcheck="false">
@@ -375,6 +401,20 @@
         list.appendChild(li);
       });
     }
+    document.getElementById("pm-save").addEventListener("click", function () {
+      api("/api/passwords", { method: "POST", body: JSON.stringify({
+        builtin: document.getElementById("pm-builtin").checked,
+        bitwarden: document.getElementById("pm-bitwarden").checked,
+        proton: document.getElementById("pm-proton").checked,
+        default: document.getElementById("pm-default").value
+      })}).then(function () { say("Password manager saved. It applies on the next browser start.", "ok"); }).catch(function (err) { say(err.message, "error"); });
+    });
+    document.getElementById("memory-save").addEventListener("click", function () {
+      api("/api/memory", { method: "POST", body: JSON.stringify({
+        mode: document.getElementById("memory-mode").value,
+        add: document.getElementById("awake-host").value
+      })}).then(function () { document.getElementById("awake-host").value = ""; return refresh(); }).catch(function (err) { say(err.message, "error"); });
+    });
     document.getElementById("keep-add").addEventListener("click", function () {
       api("/api/privacy/allowlist", { method: "POST", body: JSON.stringify({ add: document.getElementById("keep-host").value }) })
         .then(function () { document.getElementById("keep-host").value = ""; return refresh(); })
@@ -388,6 +428,12 @@
     const oldFill = fill;
     fill = function (status) {
       oldFill(status);
+      document.getElementById("pm-builtin").checked = !!status.password_builtin;
+      document.getElementById("pm-bitwarden").checked = !!status.password_bitwarden;
+      document.getElementById("pm-proton").checked = !!status.password_proton;
+      document.getElementById("pm-default").value = status.password_default || "builtin";
+      document.getElementById("memory-mode").value = status.memory_saver || "balanced";
+      renderList("awake-list", status.memory_keep_awake || [], "/api/memory", "remove");
       renderList("keep-list", status.keep_signed_in || [], "/api/privacy/allowlist", "remove");
       renderList("pin-list", status.permanent_pins || [], "/api/pins", "remove");
     };
