@@ -160,7 +160,8 @@
         <h2>Brave import</h2>
         <p class="sub">Read-only. Bookmarks keep their folders. Extensions are listed, not copied, and Brave's files are not modified.</p>
         <div class="row">
-          <button id="brave" type="button">Import bookmarks and list extensions</button>
+          <button id="brave" type="button">Import bookmarks and copy extensions</button>
+          <button id="webstore" type="button">Install Chromium Web Store helper</button>
         </div>
         <ul id="exts"></ul>
       </section>
@@ -342,6 +343,12 @@
             list.appendChild(li);
           });
         })
+        .catch(function (err) { say(err.message, "error"); });
+    });
+    document.getElementById("webstore").addEventListener("click", function () {
+      say("Installing the Chromium Web Store helper…");
+      api("/api/webstore", { method: "POST", body: "{}" })
+        .then(function (data) { say(data.message || "Helper installed.", "ok"); })
         .catch(function (err) { say(err.message, "error"); });
     });
     document.getElementById("export").addEventListener("click", function () {

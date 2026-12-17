@@ -205,6 +205,12 @@
       row.className = "row";
       row.appendChild(button("Import Brave bookmarks", "primary", function () { importFrom("brave"); }));
       row.appendChild(button("Import Chrome bookmarks", "", function () { importFrom("chrome"); }));
+      row.appendChild(button("Install Chromium Web Store helper", "", function () {
+        say("Installing the Chromium Web Store helper…");
+        api("/api/webstore", { method: "POST", body: "{}" })
+          .then(function (data) { say(data.message || "Helper installed."); })
+          .catch(function (err) { say(err.message); });
+      }));
       row.appendChild(button("Install uBlock Origin", "", function () {
         say("Downloading uBlock Origin…");
         api("/api/blocking", { method: "POST", body: JSON.stringify({ enabled: true }) })
