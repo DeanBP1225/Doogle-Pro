@@ -341,7 +341,7 @@ a.tile {{ display:block; padding:14px; border-radius:12px; background:var(--pane
 .pill {{ border:1px solid #1e3a4c; border-radius:999px; padding:6px 10px; color:var(--muted); font-size:13px; text-decoration:none; }}
 </style></head><body><main>
 <h1>Doogle Pro</h1>
-<p id="tag" style="color:var(--muted)">Private search</p>
+<p id="tag" style="color:var(--muted)">DuckDuckGo</p>
 <form id="search"><input id="q" placeholder="Search" autocomplete="off"><button type="submit">Search</button></form>
 <div class="tiles" id="tiles"></div>
 <div class="pills">
@@ -369,6 +369,9 @@ fetch("http://127.0.0.1:" + port + "/api/speed-dial").then(r => r.json()).then(d
     a.textContent = tile.title;
     tiles.appendChild(a);
   }});
+}}).catch(() => {{}});
+fetch("http://127.0.0.1:" + port + "/api/search/live").then(r => r.json()).then(search => {{
+  if (search && search.label) document.getElementById("tag").textContent = search.label;
 }}).catch(() => {{}});
 fetch("http://127.0.0.1:" + port + "/api/status").then(r => r.json()).then(status => {{
   document.getElementById("shield").textContent = "Privacy Shield on";

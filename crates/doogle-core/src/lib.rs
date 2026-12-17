@@ -21,6 +21,7 @@ pub mod fetch;
 pub mod guide;
 pub mod icon;
 pub mod install;
+pub mod migrate;
 pub mod paths;
 pub mod peicon;
 pub mod privacy;

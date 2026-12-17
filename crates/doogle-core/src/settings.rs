@@ -40,6 +40,15 @@ pub struct Settings {
     /// Personal Doogle SearXNG base URL. Empty on a fresh install.
     #[serde(default)]
     pub searxng_url: String,
+    /// duckduckgo, brave, startpage, mojeek, or searxng. Empty keeps the older URL rule.
+    #[serde(default)]
+    pub search_engine: String,
+    /// Used when Doogle SearXNG does not answer. duckduckgo or brave.
+    #[serde(default = "default_fallback")]
+    pub searxng_fallback: String,
+    /// Optional note for a self-hosted Vaultwarden server.
+    #[serde(default)]
+    pub vaultwarden_url: String,
     /// Empty means "this PC's Downloads folder", resolved at launch.
     #[serde(default)]
     pub download_dir: String,
@@ -101,6 +110,9 @@ pub struct SpeedDial {
 fn default_password() -> String {
     "builtin".into()
 }
+fn default_fallback() -> String {
+    "duckduckgo".into()
+}
 fn default_memory() -> String {
     "balanced".into()
 }
@@ -119,6 +131,9 @@ impl Default for Settings {
         Self {
             schema: 1,
             searxng_url: String::new(),
+            search_engine: String::new(),
+            searxng_fallback: default_fallback(),
+            vaultwarden_url: String::new(),
             download_dir: String::new(),
             ask_where_to_save: false,
             theme: default_theme(),

@@ -8,7 +8,7 @@ DuckDuckGo is the search engine on a fresh install, so the app works on any PC w
 
 Build the portable zip on a Windows machine (or let the Windows CI artifact do it), send `DooglePro-1.0.0-windows-x64.zip`, and have Dave unzip it anywhere. The zip contains a `portable` marker, so bookmarks, the Chromium profile, and the downloaded engine stay in a `data` folder next to `DooglePro.exe`. Nothing is written to a fixed home-LAN address, and nothing has to be installed.
 
-Run `DoogleProSetup.exe` for a four-step setup wizard: welcome, install options, a live progress bar, and finish. The default location is `%LocalAppData%\DooglePro`. Desktop and Start Menu shortcuts are optional, and the wizard can register Doogle Pro for Default Apps and Apps & features, import Brave bookmarks and extensions without writing to Brave, and save the search engine and password-manager choices. It does not ask for an administrator password. `--silent` installs the defaults with no window, and `--uninstall` removes the program files, shortcuts, and registration while keeping the profile in `%AppData%\DooglePro`. The first launch opens the welcome wizard: theme, Brave or Chrome bookmarks, and search. DuckDuckGo is ready if you leave the SearXNG field empty.
+Run `DoogleProSetup.exe` for a four-step dark Doogle Pro wizard: welcome, import and options, a live progress bar, and finish. The default location is `%LocalAppData%\DooglePro`. It can register shortcuts and Default Apps, import bookmarks, extensions, and extension settings from Brave, Chrome, Edge, Vivaldi, Opera, Firefox, or LibreWolf without writing to those browsers, and save the search engine and password-manager choices. DuckDuckGo is the default. Brave Search, Startpage, Mojeek, and Doogle SearXNG are optional. `--silent` installs the defaults with no window, and `--uninstall` removes the program files, shortcuts, and registration while keeping the profile in `%AppData%\DooglePro`.
 
 A zip with a `portable` file next to `DooglePro.exe` still keeps data beside the program instead of installing it.
 
@@ -95,7 +95,7 @@ Pick one in the control center. It applies the next time the Chromium process st
 
 Bookmarks keep their folders and land in Doogle Pro's Chromium `Bookmarks` file. A URL that is already there is skipped. If Brave has more than one profile, choose one with `--brave-profile "Profile 1"` or the control center prompt.
 
-Extensions are listed from `Extensions\<id>\<version>\manifest.json`, including `__MSG_` names. Component extensions (Chromium locations 5 and 10) are skipped. The list is a checklist. The extension files stay in Brave. Reinstall the ones you want with the steps below.
+Extensions are copied, read-only, from `Extensions\<id>\<version>\manifest.json`, including the manifest `key` so the extension id stays the same. Saved extension settings are copied too, and LevelDB `LOCK` files are skipped. Component extensions (Chromium locations 5 and 10) are skipped. Brave's originals are not modified.
 
 ```
 DooglePro.exe --import-brave
@@ -163,7 +163,7 @@ The [Windows workflow](.github/workflows/windows.yml) runs the tests on Ubuntu a
 - Address-bar search works while the browser is open. The launcher runs in the background with no console window and exits when the browser process exits. A second launch opens another window. Startup notes are in `logs\launcher.log`.
 - A theme, a download folder, hardware acceleration, and uBlock Origin apply when Chromium starts.
 - Ungoogled Chromium does not randomize fingerprints the way Brave Shields does. The defaults above are the portable switches and policies that do not require Google or Microsoft services.
-- Doogle Pro does not copy Brave's extension binaries and does not modify Brave.
+- Doogle Pro copies extension files and their saved settings out of the other browser. It does not modify that browser. Built-in browser passwords stay in the browser that created them.
 - There is no Google account sync and no Microsoft WebView2 runtime to install.
 
 ## License

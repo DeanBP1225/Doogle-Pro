@@ -3,6 +3,9 @@
 #[cfg(windows)]
 mod wizard;
 
+#[cfg(windows)]
+static CLOSE_PIDS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
 // Per-user Doogle Pro installer. It copies the browser into
 // `%LocalAppData%\DooglePro`, creates Start Menu and Desktop shortcuts, and
 // registers an uninstaller. It does not ask for an administrator password.
@@ -58,9 +61,16 @@ pub(crate) fn default_request() -> doogle_core::install::InstallRequest {
         desktop_shortcut: true,
         start_menu_shortcut: true,
         register_programs: true,
-        import_brave: doogle_core::install::brave_is_installed(&local),
+        browsers: doogle_core::migrate::detect_installed(&local, &dirs_roaming().unwrap_or_else(|_| std::path::PathBuf::from(".")))
+            .into_iter()
+            .map(|browser| browser.id)
+            .collect(),
+        close_browsers: false,
         reset_wizard: false,
+        search_engine: "duckduckgo".into(),
         searxng_url: String::new(),
+        searxng_fallback: "duckduckgo".into(),
+        vaultwarden_url: String::new(),
         password_builtin: true,
         password_bitwarden: false,
         password_proton: false,
@@ -102,11 +112,21 @@ pub(crate) fn perform_install(
     request: &doogle_core::install::InstallRequest,
     mut progress: impl FnMut(u8, &str),
 ) -> Result<InstallSummary, String> {
-    progress(4, "Closing any running Doogle Pro");
-    let mut close = std::process::Command::new("taskkill");
-    close.args(["/IM", "DooglePro.exe", "/F"]);
-    doogle_core::process::hide_console_window(&mut close);
-    let _ = close.output();
+    progress(4, "Closing Doogle Pro if it is open");
+    close_images(&["dooglepro.exe".into()]);
+    if request.close_browsers {
+        let running = running_image_names();
+        let names = doogle_core::migrate::processes_to_close(&request.browsers, &running)
+            .into_iter()
+            .filter(|name| name != "dooglepro.exe")
+            .collect::<Vec<_>>();
+        if names.is_empty() {
+            progress(8, "No selected browsers were still open");
+        } else {
+            progress(8, &format!("Closing {}", names.join(", ")));
+            close_images(&names);
+        }
+    }
     let roaming = dirs_roaming()?;
     let desktop = dirs_desktop()?;
     let layout = doogle_core::install::layout_at(&request.root);
@@ -153,17 +173,17 @@ pub(crate) fn perform_install(
     }
     let data = roaming.join("DooglePro");
     std::fs::create_dir_all(&data).map_err(|err| err.to_string())?;
-    if request.import_brave {
-        progress(84, "Importing Brave bookmarks and extensions");
-        let brave = doogle_core::brave::brave_user_data_dir(None);
-        let profile = brave.join("Default");
-        if profile.is_dir() {
-            let _ = doogle_core::brave::import_brave(&brave, Some("Default"), &data.join("profile").join("Default"));
-            let copied = doogle_core::brave::copy_user_extensions(&profile, &data.join("extensions"));
-            notes.push(format!("Brave import: {} extensions", copied.copied.len()));
-        } else {
-            notes.push("Brave profile was not found".into());
-        }
+    if !request.browsers.is_empty() {
+        progress(84, "Importing bookmarks, extensions, and extension settings");
+        let local = dirs_local()?;
+        let report = doogle_core::migrate::migrate_browsers(
+            &request.browsers,
+            &local,
+            &roaming,
+            &data.join("extensions"),
+            &data.join("profile").join("Default"),
+        );
+        notes.extend(report.lines);
     }
     progress(94, "Saving preferences");
     let settings_path = data.join("settings.json");
@@ -438,6 +458,78 @@ fn reg(args: &[&str]) -> Result<(), String> {
             String::from_utf8_lossy(&output.stderr)
         ))
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn running_image_names() -> Vec<String> {
+    let mut command = std::process::Command::new("tasklist");
+    command.args(["/FO", "CSV", "/NH"]);
+    doogle_core::process::hide_console_window(&mut command);
+    let Ok(output) = command.output() else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    doogle_core::migrate::parse_tasklist_csv(&text)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect()
+}
+
+#[cfg(windows)]
+fn close_images(names: &[String]) {
+    if names.is_empty() {
+        return;
+    }
+    let mut command = std::process::Command::new("tasklist");
+    command.args(["/FO", "CSV", "/NH"]);
+    doogle_core::process::hide_console_window(&mut command);
+    let rows = command
+        .output()
+        .ok()
+        .map(|output| doogle_core::migrate::parse_tasklist_csv(&String::from_utf8_lossy(&output.stdout)))
+        .unwrap_or_default();
+    let wanted: Vec<u32> = rows
+        .iter()
+        .filter(|(name, _)| names.iter().any(|wanted| wanted.eq_ignore_ascii_case(name)))
+        .map(|(_, pid)| *pid)
+        .collect();
+    if !wanted.is_empty() {
+        if let Ok(mut pids) = CLOSE_PIDS.lock() {
+            *pids = wanted;
+        }
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::EnumWindows(
+                Some(close_window),
+                windows::Win32::Foundation::LPARAM(0),
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+    }
+    for name in names {
+        let mut command = std::process::Command::new("taskkill");
+        command.args(["/F", "/IM", name]);
+        doogle_core::process::hide_console_window(&mut command);
+        let _ = command.output();
+    }
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn close_window(
+    hwnd: windows::Win32::Foundation::HWND,
+    _lparam: windows::Win32::Foundation::LPARAM,
+) -> windows::core::BOOL {
+    let mut pid = 0u32;
+    let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    let matches = CLOSE_PIDS.lock().ok().map(|pids| pids.contains(&pid)).unwrap_or(false);
+    if matches {
+        let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+            Some(hwnd),
+            windows::Win32::UI::WindowsAndMessaging::WM_CLOSE,
+            windows::Win32::Foundation::WPARAM(0),
+            windows::Win32::Foundation::LPARAM(0),
+        );
+    }
+    windows::core::BOOL(1)
 }
 
 #[cfg(windows)]

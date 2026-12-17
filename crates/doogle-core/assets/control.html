@@ -112,9 +112,22 @@
     <div>
       <section>
         <h2>Search</h2>
-        <p class="sub">DuckDuckGo works on every PC. A Doogle SearXNG URL is used only while it answers; otherwise search falls back automatically.</p>
+        <p class="sub">DuckDuckGo is ready on every PC. Brave Search, Startpage, and Mojeek are independent of Google and Microsoft. Doogle SearXNG is used only while it answers, then search falls back to Brave Search or DuckDuckGo.</p>
+        <label for="engine">Search engine</label>
+        <select id="engine">
+          <option value="duckduckgo">DuckDuckGo</option>
+          <option value="brave">Brave Search</option>
+          <option value="searxng">Doogle SearXNG</option>
+          <option value="startpage">Startpage</option>
+          <option value="mojeek">Mojeek</option>
+        </select>
         <label for="searx">Doogle SearXNG URL</label>
         <input id="searx" type="text" placeholder="https://search.example" autocomplete="off" spellcheck="false">
+        <label for="fallback">SearXNG fallback</label>
+        <select id="fallback">
+          <option value="duckduckgo">DuckDuckGo</option>
+          <option value="brave">Brave Search</option>
+        </select>
         <div class="row">
           <button class="primary" id="save-search" type="button">Save search</button>
         </div>
@@ -157,10 +170,11 @@
         </div>
       </section>
       <section style="margin-top:14px">
-        <h2>Brave import</h2>
-        <p class="sub">Read-only. Bookmarks keep their folders. Extensions are listed, not copied, and Brave's files are not modified.</p>
+        <h2>Import from another browser</h2>
+        <p class="sub">Read-only. Doogle Pro copies bookmarks, unpacked extensions, and each extension's saved settings, including Bitwarden's Vaultwarden server. The other browser's files are not changed. Firefox and LibreWolf contribute bookmarks from places.sqlite.</p>
+        <div id="browser-list"></div>
         <div class="row">
-          <button id="brave" type="button">Import bookmarks and copy extensions</button>
+          <button id="brave" type="button">Import selected browsers</button>
           <button id="webstore" type="button">Install Chromium Web Store helper</button>
         </div>
         <ul id="exts"></ul>
@@ -176,7 +190,14 @@
           <option value="bitwarden">Bitwarden</option>
           <option value="proton">Proton Pass</option>
         </select>
-        <div class="row"><button class="primary" id="pm-save" type="button">Save password manager</button></div>
+        <label for="vault">Self-hosted Vaultwarden URL</label>
+        <input id="vault" type="text" placeholder="https://vault.example" spellcheck="false">
+        <p class="sub">Windows keeps another browser's built-in passwords inside that browser. Bitwarden and Vaultwarden sync once their extension settings are copied. A CSV from the other browser can be saved here, then imported from Doogle Pro's password manager.</p>
+        <input id="csv" type="file" accept=".csv,text/csv">
+        <div class="row">
+          <button class="primary" id="pm-save" type="button">Save password manager</button>
+          <button id="csv-save" type="button">Import passwords CSV</button>
+        </div>
       </section>
       <section style="margin-top:14px">
         <h2>Memory Saver</h2>
@@ -255,8 +276,28 @@
       const engine = status.engine.current ? status.engine.current : "not installed";
       const pending = status.engine.pending ? " · staged " + status.engine.pending : "";
       document.getElementById("pill-engine").textContent = engine + pending;
-      document.getElementById("pill-search").textContent = status.search.effective === "searxng" ? "Doogle SearXNG" : "DuckDuckGo";
+      document.getElementById("pill-search").textContent = status.search.label || "DuckDuckGo";
       document.getElementById("searx").value = status.search.searxng_url || "";
+      document.getElementById("engine").value = status.search.engine || (status.search.searxng_url ? "searxng" : "duckduckgo");
+      document.getElementById("fallback").value = status.search.fallback || "duckduckgo";
+      document.getElementById("vault").value = status.vaultwarden_url || "";
+      const browserList = document.getElementById("browser-list");
+      browserList.textContent = "";
+      (status.browsers || []).forEach(function (browser) {
+        const label = document.createElement("label");
+        label.className = "check";
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.checked = true;
+        box.value = browser.id;
+        box.className = "import-browser";
+        label.appendChild(box);
+        label.appendChild(document.createTextNode(" " + browser.name));
+        browserList.appendChild(label);
+      });
+      if (!(status.browsers || []).length) {
+        browserList.textContent = "No other browsers were found on this PC.";
+      }
       document.getElementById("downloads").value = status.downloads.configured || "";
       document.getElementById("ask").checked = !!status.downloads.ask;
       document.getElementById("hw").checked = !!status.hardware_acceleration;
@@ -329,7 +370,12 @@
       return api("/api/settings", { method: "POST", body: JSON.stringify(body) });
     }
     document.getElementById("save-search").addEventListener("click", function () {
-      save({ searxng_url: document.getElementById("searx").value })
+      save({
+        search_engine: document.getElementById("engine").value,
+        searxng_url: document.getElementById("searx").value,
+        searxng_fallback: document.getElementById("fallback").value,
+        vaultwarden_url: document.getElementById("vault").value
+      })
         .then(function () { say("Search settings saved. The next query uses the reachable engine.", "ok"); return refresh(); })
         .catch(function (err) { say(err.message, "error"); });
     });
@@ -357,19 +403,23 @@
         .catch(function (err) { say(err.message, "error"); });
     });
     document.getElementById("brave").addEventListener("click", function () {
-      say("Reading the Brave profile…");
-      api("/api/brave/import", { method: "POST", body: "{}" })
+      const browsers = Array.from(document.querySelectorAll(".import-browser")).filter(function (box) { return box.checked; }).map(function (box) { return box.value; });
+      say("Reading the selected browsers…");
+      api("/api/import", { method: "POST", body: JSON.stringify({ browsers: browsers }) })
         .then(function (data) {
-          say(data.message || "Brave import finished.", "ok");
-          const list = document.getElementById("exts");
-          list.textContent = "";
-          (data.extensions || []).forEach(function (item) {
-            const li = document.createElement("li");
-            li.textContent = item.name + " " + item.version + (item.enabled ? "" : " (disabled in Brave)");
-            list.appendChild(li);
-          });
+          say(data.message || "Import finished.", "ok");
         })
         .catch(function (err) { say(err.message, "error"); });
+    });
+    document.getElementById("csv-save").addEventListener("click", function () {
+      const file = document.getElementById("csv").files[0];
+      if (!file) { say("Choose a passwords CSV first.", "error"); return; }
+      file.text().then(function (text) {
+        return fetch("/api/passwords/csv", { method: "POST", headers: headers, body: text });
+      }).then(function (response) { return response.json(); }).then(function (data) {
+        if (data.ok === false) throw new Error(data.error || "Import failed");
+        say(data.message || "CSV saved.", "ok");
+      }).catch(function (err) { say(err.message, "error"); });
     });
     document.getElementById("webstore").addEventListener("click", function () {
       say("Installing the Chromium Web Store helper…");

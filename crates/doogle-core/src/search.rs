@@ -6,10 +6,16 @@ use std::time::{Duration, Instant};
 use url::Url;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SearchChoice {
-    Searxng,
+pub enum SearchEngine {
     DuckDuckGo,
+    Brave,
+    Startpage,
+    Mojeek,
+    Searxng,
 }
+
+/// Older name kept so existing call sites stay readable.
+pub type SearchChoice = SearchEngine;
 
 #[derive(Debug, Clone)]
 pub struct ProbeCache {
@@ -39,19 +45,66 @@ pub fn normalize_searxng(raw: &str) -> Option<String> {
     Some(text)
 }
 
-pub fn choose_search(configured: Option<&str>, reachable: bool) -> SearchChoice {
-    if configured.is_some() && reachable {
-        SearchChoice::Searxng
-    } else {
-        SearchChoice::DuckDuckGo
+pub fn parse_engine(value: &str) -> Option<SearchEngine> {
+    match value.trim() {
+        "duckduckgo" => Some(SearchEngine::DuckDuckGo),
+        "brave" => Some(SearchEngine::Brave),
+        "startpage" => Some(SearchEngine::Startpage),
+        "mojeek" => Some(SearchEngine::Mojeek),
+        "searxng" => Some(SearchEngine::Searxng),
+        _ => None,
     }
 }
 
-pub fn search_url(choice: SearchChoice, searxng_base: Option<&str>, query: &str) -> String {
+pub fn engine_id(engine: SearchEngine) -> &'static str {
+    match engine {
+        SearchEngine::DuckDuckGo => "duckduckgo",
+        SearchEngine::Brave => "brave",
+        SearchEngine::Startpage => "startpage",
+        SearchEngine::Mojeek => "mojeek",
+        SearchEngine::Searxng => "searxng",
+    }
+}
+
+pub fn engine_label(engine: SearchEngine) -> &'static str {
+    match engine {
+        SearchEngine::DuckDuckGo => "DuckDuckGo",
+        SearchEngine::Brave => "Brave Search",
+        SearchEngine::Startpage => "Startpage",
+        SearchEngine::Mojeek => "Mojeek",
+        SearchEngine::Searxng => "Doogle SearXNG",
+    }
+}
+
+/// An empty engine keeps the old rule: a saved SearXNG URL is used, otherwise DuckDuckGo.
+pub fn resolve_engine(configured: &str, searxng_url: &str) -> SearchEngine {
+    parse_engine(configured).unwrap_or(if normalize_searxng(searxng_url).is_some() {
+        SearchEngine::Searxng
+    } else {
+        SearchEngine::DuckDuckGo
+    })
+}
+
+pub fn choose_search(engine: SearchEngine, fallback: SearchEngine, reachable: bool) -> SearchEngine {
+    if engine == SearchEngine::Searxng && !reachable {
+        if fallback == SearchEngine::Searxng {
+            SearchEngine::DuckDuckGo
+        } else {
+            fallback
+        }
+    } else {
+        engine
+    }
+}
+
+pub fn search_url(choice: SearchEngine, searxng_base: Option<&str>, query: &str) -> String {
     let encoded = encode_query(query);
     match choice {
-        SearchChoice::DuckDuckGo => format!("https://duckduckgo.com/?q={encoded}"),
-        SearchChoice::Searxng => {
+        SearchEngine::DuckDuckGo => format!("https://duckduckgo.com/?q={encoded}"),
+        SearchEngine::Brave => format!("https://search.brave.com/search?q={encoded}"),
+        SearchEngine::Startpage => format!("https://www.startpage.com/do/search?query={encoded}"),
+        SearchEngine::Mojeek => format!("https://www.mojeek.com/search?q={encoded}"),
+        SearchEngine::Searxng => {
             let base = searxng_base.unwrap_or("");
             if base.trim_end_matches('/').ends_with("/search") {
                 format!("{base}?q={encoded}")
@@ -104,32 +157,55 @@ mod tests {
 
     #[test]
     fn duckduckgo_is_the_default_and_the_fallback() {
-        assert_eq!(choose_search(None, true), SearchChoice::DuckDuckGo);
-        assert_eq!(choose_search(None, false), SearchChoice::DuckDuckGo);
+        assert_eq!(
+            resolve_engine("", ""),
+            SearchEngine::DuckDuckGo
+        );
+        assert_eq!(
+            resolve_engine("brave", ""),
+            SearchEngine::Brave
+        );
         assert!(normalize_searxng("").is_none());
         assert!(normalize_searxng("search.lan").is_none());
         assert!(normalize_searxng("ftp://files.example/search").is_none());
         let configured = normalize_searxng(" https://search.example/ ").unwrap();
         assert_eq!(configured, "https://search.example");
+        assert_eq!(resolve_engine("", &configured), SearchEngine::Searxng);
         assert_eq!(
-            choose_search(Some(&configured), false),
-            SearchChoice::DuckDuckGo
+            choose_search(SearchEngine::Searxng, SearchEngine::DuckDuckGo, false),
+            SearchEngine::DuckDuckGo
         );
         assert_eq!(
-            choose_search(Some(&configured), true),
-            SearchChoice::Searxng
+            choose_search(SearchEngine::Searxng, SearchEngine::Brave, false),
+            SearchEngine::Brave
         );
         assert_eq!(
-            search_url(SearchChoice::DuckDuckGo, None, "rust browser"),
+            choose_search(SearchEngine::Searxng, SearchEngine::DuckDuckGo, true),
+            SearchEngine::Searxng
+        );
+        assert_eq!(
+            search_url(SearchEngine::DuckDuckGo, None, "rust browser"),
             "https://duckduckgo.com/?q=rust%20browser"
         );
         assert_eq!(
-            search_url(SearchChoice::Searxng, Some(&configured), "a&b"),
+            search_url(SearchEngine::Brave, None, "privacy"),
+            "https://search.brave.com/search?q=privacy"
+        );
+        assert_eq!(
+            search_url(SearchEngine::Startpage, None, "privacy"),
+            "https://www.startpage.com/do/search?query=privacy"
+        );
+        assert_eq!(
+            search_url(SearchEngine::Mojeek, None, "privacy"),
+            "https://www.mojeek.com/search?q=privacy"
+        );
+        assert_eq!(
+            search_url(SearchEngine::Searxng, Some(&configured), "a&b"),
             "https://search.example/search?q=a%26b"
         );
         let with_path = normalize_searxng("https://search.example/search").unwrap();
         assert_eq!(
-            search_url(SearchChoice::Searxng, Some(&with_path), "q"),
+            search_url(SearchEngine::Searxng, Some(&with_path), "q"),
             "https://search.example/search?q=q"
         );
         assert_eq!(

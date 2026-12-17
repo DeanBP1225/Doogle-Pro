@@ -345,6 +345,10 @@ pub fn manifest_is_loadable(value: &Value) -> Result<(), String> {
 }
 
 pub fn copy_user_extensions(profile: &Path, dest_root: &Path) -> CopyReport {
+    copy_user_extensions_named(profile, dest_root, "brave")
+}
+
+pub fn copy_user_extensions_named(profile: &Path, dest_root: &Path, prefix: &str) -> CopyReport {
     let report = list_extensions(profile);
     let mut copied = Vec::new();
     let mut skipped = Vec::new();
@@ -387,7 +391,7 @@ pub fn copy_user_extensions(profile: &Path, dest_root: &Path) -> CopyReport {
             });
             continue;
         }
-        let dest = dest_root.join(format!("brave-{}", listed.id));
+        let dest = dest_root.join(format!("{prefix}-{}", listed.id));
         if let Err(err) = copy_dir_readonly(&source, &dest) {
             skipped.push(SkippedExtension {
                 id: listed.id,

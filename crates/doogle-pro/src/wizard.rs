@@ -6,18 +6,23 @@ use std::sync::Mutex;
 
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DWMWINDOWATTRIBUTE,
+};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontW, CreateSolidBrush, EndPaint, FillRect, GetSysColorBrush,
-    SetBkColor, SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, COLOR_WINDOW,
-    DEFAULT_CHARSET, HBRUSH, HDC, HFONT, OUT_DEFAULT_PRECIS, PAINTSTRUCT,
+    BeginPaint, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
+    InvalidateRect, RoundRect, SelectObject, SetBkColor, SetBkMode, SetTextColor, CLEARTYPE_QUALITY,
+    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DT_CENTER, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC, HFONT, HGDIOBJ,
+    OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
-    CheckDlgButton, InitCommonControlsEx, IsDlgButtonChecked, BST_CHECKED, ICC_PROGRESS_CLASS,
-    INITCOMMONCONTROLSEX, PBM_SETRANGE32, PBM_SETPOS,
+    CheckDlgButton, InitCommonControlsEx, IsDlgButtonChecked, SetWindowTheme, BST_CHECKED,
+    DRAWITEMSTRUCT, ICC_PROGRESS_CLASS, INITCOMMONCONTROLSEX, ODS_SELECTED, PBM_SETRANGE32, PBM_SETPOS,
 };
 use windows::Win32::UI::HiDpi::{
     GetDpiForSystem, GetDpiForWindow, SetProcessDpiAwarenessContext,
@@ -29,14 +34,15 @@ use windows::Win32::UI::Shell::{
     SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, DrawIconEx, GetDlgCtrlID, GetDlgItem,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, DrawIconEx, GetClientRect, GetDlgCtrlID, GetDlgItem, GetSystemMetrics,
     GetMessageW, GetWindowTextLengthW, GetWindowTextW, LoadIconW, PostMessageW, PostQuitMessage,
     RegisterClassExW, SendMessageW, SetWindowTextW, ShowWindow, TranslateMessage, BS_AUTOCHECKBOX,
     CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBS_DROPDOWNLIST, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT,
     DI_NORMAL, HMENU, LB_ADDSTRING, LB_RESETCONTENT, MSG, SW_HIDE, SW_SHOW, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORSTATIC, WM_DESTROY, WM_PAINT,
+    WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORBTN, WM_CTLCOLOREDIT,
+    WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM, WM_ERASEBKGND, WM_PAINT,
     WM_SETFONT, WNDCLASSEXW, WS_BORDER, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPED, WS_SYSMENU,
-    WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    WS_TABSTOP, WS_VISIBLE, WS_VSCROLL, BS_OWNERDRAW,
 };
 
 use crate::{default_request, perform_install};
@@ -53,9 +59,19 @@ const ID_DESKTOP: i32 = 1110;
 const ID_START: i32 = 1111;
 const ID_APPS: i32 = 1112;
 const ID_BRAVE: i32 = 1113;
+const ID_CHROME: i32 = 1140;
+const ID_EDGE: i32 = 1141;
+const ID_VIVALDI: i32 = 1142;
+const ID_OPERA: i32 = 1143;
+const ID_OPERAGX: i32 = 1144;
+const ID_FIREFOX: i32 = 1145;
+const ID_LIBREWOLF: i32 = 1146;
+const ID_CLOSE: i32 = 1115;
 const ID_RESET: i32 = 1114;
 const ID_SEARCH: i32 = 1120;
 const ID_SEARX: i32 = 1121;
+const ID_FALLBACK: i32 = 1123;
+const ID_VAULT: i32 = 1124;
 const ID_BUILTIN: i32 = 1130;
 const ID_BITWARDEN: i32 = 1131;
 const ID_PROTON: i32 = 1132;
@@ -69,11 +85,22 @@ const ID_BADGE: i32 = 2001;
 const ID_TITLE: i32 = 2002;
 const ID_TAG: i32 = 2003;
 
-const STEP1: &[i32] = &[
-    1404, ID_PATH, ID_BROWSE, ID_DESKTOP, ID_START, ID_APPS, ID_BRAVE, ID_RESET, 1401, ID_SEARCH,
-    1405, ID_SEARX, 1402, ID_BUILTIN, ID_BITWARDEN, ID_PROTON, 1403, ID_DEFAULT,
+const BROWSER_CHOICES: &[(i32, &str, &str)] = &[
+    (ID_BRAVE, "brave", "Brave"),
+    (ID_CHROME, "chrome", "Google Chrome"),
+    (ID_EDGE, "edge", "Microsoft Edge"),
+    (ID_VIVALDI, "vivaldi", "Vivaldi"),
+    (ID_OPERA, "opera", "Opera"),
+    (ID_OPERAGX, "operagx", "Opera GX"),
+    (ID_FIREFOX, "firefox", "Firefox"),
+    (ID_LIBREWOLF, "librewolf", "LibreWolf"),
 ];
-const STEP2: &[i32] = &[ID_PROGRESS, ID_STATUS, ID_LOG];
+const STEP1: &[i32] = &[
+    1404, ID_PATH, ID_BROWSE, ID_DESKTOP, ID_START, ID_APPS, ID_BRAVE, ID_CHROME, ID_EDGE, ID_VIVALDI,
+    ID_OPERA, ID_OPERAGX, ID_FIREFOX, ID_LIBREWOLF, ID_CLOSE, ID_RESET, 1401, ID_SEARCH, 1405,
+    ID_SEARX, ID_FALLBACK, 1402, ID_BUILTIN, ID_BITWARDEN, ID_PROTON, 1403, ID_DEFAULT, 1406, 1407, ID_VAULT,
+];
+const STEP2: &[i32] = &[ID_STATUS, ID_LOG];
 const STEP3: &[i32] = &[ID_SUMMARY, ID_LAUNCH];
 
 struct State {
@@ -85,7 +112,10 @@ struct State {
     summary: String,
     exe: String,
     failed: bool,
+    badge: String,
     header: HBRUSH,
+    card: HBRUSH,
+    accent: HBRUSH,
     font: HFONT,
 }
 
@@ -109,7 +139,7 @@ pub fn run() -> i32 {
             lpfnWndProc: Some(wnd_proc),
             hInstance: instance,
             hIcon: LoadIconW(Some(instance), PCWSTR(1 as *const u16)).unwrap_or_default(),
-            hbrBackground: GetSysColorBrush(COLOR_WINDOW),
+            hbrBackground: CreateSolidBrush(COLORREF(0x002A170F)),
             lpszClassName: PCWSTR(class_name.as_ptr()),
             ..Default::default()
         };
@@ -125,14 +155,23 @@ pub fn run() -> i32 {
             WS_OVERLAPPED | WS_SYSMENU | WS_CLIPCHILDREN | WINDOW_STYLE(0x00C00000),
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            px(dpi, 740),
-            px(dpi, 680),
+            px(dpi, 780),
+            px(dpi, 860).min(GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CYSCREEN) - 48),
             None,
             None,
             Some(instance),
             None,
         );
         let Ok(hwnd) = hwnd else { return 1 };
+        let dark: u32 = 1;
+        if DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const u32 as *const _, 4).is_err() {
+            let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(19), &dark as *const u32 as *const _, 4);
+        }
+        let caption = COLORREF(0x002A170F);
+        let caption_text = COLORREF(0x00F0E8E2);
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &caption as *const COLORREF as *const _, 4);
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, &caption_text as *const COLORREF as *const _, 4);
+        let _ = SetWindowTheme(hwnd, wide_pcwstr("DarkMode_Explorer"), PCWSTR::null());
         let _ = ShowWindow(hwnd, SW_SHOW);
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
@@ -153,7 +192,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             paint_header(hwnd);
             LRESULT(0)
         }
-        WM_CTLCOLORSTATIC => color_static(wparam, lparam),
+        WM_ERASEBKGND => {
+            erase_background(hwnd, HDC(wparam.0 as *mut _));
+            LRESULT(1)
+        }
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => color_static(wparam, lparam),
+        WM_DRAWITEM => {
+            draw_button(lparam);
+            LRESULT(1)
+        }
         WM_COMMAND => {
             on_command(hwnd, (wparam.0 & 0xffff) as i32);
             LRESULT(0)
@@ -200,6 +247,13 @@ unsafe fn build(hwnd: HWND) {
         0,
         wide_pcwstr("Segoe UI"),
     );
+    let request = default_request();
+    let detected = detected_ids();
+    let badge = if request.root.exists() {
+        "Upgrade existing install"
+    } else {
+        "Fresh Install"
+    };
     *STATE.lock().unwrap() = Some(State {
         step: 0,
         busy: false,
@@ -209,15 +263,12 @@ unsafe fn build(hwnd: HWND) {
         summary: String::new(),
         exe: String::new(),
         failed: false,
-        header: CreateSolidBrush(COLORREF(0x0020120b)),
+        badge: badge.to_string(),
+        header: CreateSolidBrush(COLORREF(0x002A170F)),
+        card: CreateSolidBrush(COLORREF(0x00332016)),
+        accent: CreateSolidBrush(COLORREF(0x00F8BD38)),
         font,
     });
-    let request = default_request();
-    let badge = if request.root.exists() {
-        "Upgrade existing install"
-    } else {
-        "Fresh Install"
-    };
     label(hwnd, instance, dpi, ID_TITLE, "Doogle Pro", 78, 18, 420, 28);
     label(
         hwnd,
@@ -259,18 +310,38 @@ unsafe fn build(hwnd: HWND) {
         24,
         true,
     );
-    check(
-        hwnd,
-        instance,
-        dpi,
-        ID_BRAVE,
-        "Import bookmarks and extensions from Brave (read-only)",
-        28,
-        292,
-        660,
-        24,
-        request.import_brave,
-    );
+    label(hwnd, instance, dpi, 1406, "Import from browsers found on this PC", 28, 286, 420, 20);
+    for (index, (id, key, name)) in BROWSER_CHOICES.iter().enumerate() {
+        let present = detected.iter().any(|item| item == key);
+        if !present {
+            continue;
+        }
+        let column = (index % 2) as i32;
+        let row = (index / 2) as i32;
+        check(
+            hwnd,
+            instance,
+            dpi,
+            *id,
+            name,
+            28 + column * 250,
+            308 + row * 22,
+            240,
+            22,
+            true,
+        );
+    }
+    let running = crate::running_image_names();
+    let close_names = doogle_core::migrate::processes_to_close(&detected, &running);
+    let close_label = if close_names.is_empty() {
+        "Close open browsers before importing so settings aren't locked".to_string()
+    } else {
+        format!(
+            "Close open browsers before importing so settings aren't locked (detected: {})",
+            close_names.join(", ")
+        )
+    };
+    check(hwnd, instance, dpi, ID_CLOSE, &close_label, 28, 400, 700, 22, !close_names.is_empty());
     check(
         hwnd,
         instance,
@@ -278,23 +349,31 @@ unsafe fn build(hwnd: HWND) {
         ID_RESET,
         "Reset settings and re-run the Welcome Wizard (keeps bookmarks)",
         28,
-        318,
+        424,
         660,
-        24,
+        22,
         false,
     );
-    label(hwnd, instance, dpi, 1401, "Search engine", 28, 354, 200, 20);
-    combo(hwnd, instance, dpi, ID_SEARCH, 28, 376, 460, 160);
+    label(hwnd, instance, dpi, 1401, "Search engine", 28, 452, 200, 20);
+    combo(hwnd, instance, dpi, ID_SEARCH, 28, 472, 320, 180);
     add_combo(hwnd, ID_SEARCH, "DuckDuckGo (Default)");
-    add_combo(hwnd, ID_SEARCH, "Doogle SearXNG (with DuckDuckGo fallback)");
-    label(hwnd, instance, dpi, 1405, "SearXNG address, used only when that search option is selected", 28, 408, 520, 20);
-    edit(hwnd, instance, dpi, ID_SEARX, "", 28, 430, 460, 26);
-    label(hwnd, instance, dpi, 1402, "Password managers", 28, 466, 240, 20);
-    check(hwnd, instance, dpi, ID_BUILTIN, "Doogle Built-in (Windows PIN)", 28, 488, 280, 22, true);
-    check(hwnd, instance, dpi, ID_BITWARDEN, "Bitwarden / Vaultwarden", 320, 488, 260, 22, false);
-    check(hwnd, instance, dpi, ID_PROTON, "Proton Pass", 28, 512, 240, 22, false);
-    label(hwnd, instance, dpi, 1403, "Default password manager", 28, 542, 220, 20);
-    combo(hwnd, instance, dpi, ID_DEFAULT, 260, 538, 280, 120);
+    add_combo(hwnd, ID_SEARCH, "Brave Search");
+    add_combo(hwnd, ID_SEARCH, "Doogle SearXNG");
+    add_combo(hwnd, ID_SEARCH, "Startpage");
+    add_combo(hwnd, ID_SEARCH, "Mojeek");
+    label(hwnd, instance, dpi, 1405, "SearXNG address", 360, 452, 200, 20);
+    edit(hwnd, instance, dpi, ID_SEARX, "", 360, 472, 360, 26);
+    combo(hwnd, instance, dpi, ID_FALLBACK, 360, 504, 220, 80);
+    add_combo(hwnd, ID_FALLBACK, "Fallback: DuckDuckGo");
+    add_combo(hwnd, ID_FALLBACK, "Fallback: Brave Search");
+    label(hwnd, instance, dpi, 1402, "Password managers", 28, 540, 240, 20);
+    check(hwnd, instance, dpi, ID_BUILTIN, "Doogle Built-in (Windows PIN)", 28, 562, 280, 22, true);
+    check(hwnd, instance, dpi, ID_BITWARDEN, "Bitwarden / Vaultwarden", 320, 562, 260, 22, false);
+    check(hwnd, instance, dpi, ID_PROTON, "Proton Pass", 28, 584, 240, 22, false);
+    label(hwnd, instance, dpi, 1407, "Vaultwarden URL", 28, 612, 200, 18);
+    edit(hwnd, instance, dpi, ID_VAULT, "", 180, 608, 320, 26);
+    label(hwnd, instance, dpi, 1403, "Default password manager", 28, 644, 220, 20);
+    combo(hwnd, instance, dpi, ID_DEFAULT, 260, 640, 280, 120);
     add_combo(hwnd, ID_DEFAULT, "Doogle Built-in");
     add_combo(hwnd, ID_DEFAULT, "Bitwarden / Vaultwarden");
     add_combo(hwnd, ID_DEFAULT, "Proton Pass");
@@ -303,40 +382,139 @@ unsafe fn build(hwnd: HWND) {
     listbox(hwnd, instance, dpi, ID_LOG, 28, 268, 660, 240);
     label(hwnd, instance, dpi, ID_SUMMARY, "", 28, 150, 660, 230);
     check(hwnd, instance, dpi, ID_LAUNCH, "Launch Doogle Pro now", 28, 400, 320, 24, true);
-    button(hwnd, instance, dpi, ID_BACK, "Back", 380, 590, 100, 32);
-    button(hwnd, instance, dpi, ID_NEXT, "Next", 490, 590, 100, 32);
-    button(hwnd, instance, dpi, ID_CANCEL, "Cancel", 600, 590, 100, 32);
+    button(hwnd, instance, dpi, ID_BACK, "Back", 380, 790, 100, 32);
+    button(hwnd, instance, dpi, ID_NEXT, "Next", 490, 790, 100, 32);
+    button(hwnd, instance, dpi, ID_CANCEL, "Cancel", 600, 790, 100, 32);
     apply_font(hwnd);
+    for id in [ID_TITLE, ID_TAG, ID_BADGE] {
+        if let Ok(child) = GetDlgItem(Some(hwnd), id) {
+            let _ = ShowWindow(child, SW_HIDE);
+        }
+    }
     show_step(hwnd, 0);
+}
+
+fn detected_ids() -> Vec<String> {
+    let local = std::env::var("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_default();
+    let roaming = std::env::var("APPDATA").map(std::path::PathBuf::from).unwrap_or_default();
+    doogle_core::migrate::detect_installed(&local, &roaming)
+        .into_iter()
+        .map(|browser| browser.id)
+        .collect()
+}
+
+unsafe fn draw_button(lparam: LPARAM) {
+    let draw = &*(lparam.0 as *const DRAWITEMSTRUCT);
+    let mut buffer = vec![0u16; 160];
+    let len = GetWindowTextW(draw.hwndItem, &mut buffer).max(0) as usize;
+    let label = String::from_utf16_lossy(&buffer[..len.min(buffer.len())]);
+    let primary = draw.CtlID as i32 == ID_NEXT;
+    let pressed = draw.itemState.0 & ODS_SELECTED.0 != 0;
+    let fill = if primary {
+        if pressed { COLORREF(0x00EED322) } else { COLORREF(0x00F8BD38) }
+    } else {
+        COLORREF(0x00332016)
+    };
+    let brush = CreateSolidBrush(fill);
+    let pen = CreatePen(PS_SOLID, 1, COLORREF(0x00F8BD38));
+    let old_brush = SelectObject(draw.hDC, HGDIOBJ(brush.0));
+    let old_pen = SelectObject(draw.hDC, HGDIOBJ(pen.0));
+    let _ = RoundRect(draw.hDC, draw.rcItem.left, draw.rcItem.top, draw.rcItem.right, draw.rcItem.bottom, 16, 16);
+    let _ = SetBkMode(draw.hDC, TRANSPARENT);
+    let _ = SetTextColor(draw.hDC, if primary { COLORREF(0x002A170F) } else { COLORREF(0x00F0E8E2) });
+    let mut wide = wide_vec(&label);
+    let mut rect = draw.rcItem;
+    let _ = DrawTextW(draw.hDC, &mut wide, &mut rect, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    let _ = SelectObject(draw.hDC, old_brush);
+    let _ = SelectObject(draw.hDC, old_pen);
+    let _ = DeleteObject(HGDIOBJ(brush.0));
+    let _ = DeleteObject(HGDIOBJ(pen.0));
 }
 
 unsafe fn paint_header(hwnd: HWND) {
     let mut paint = PAINTSTRUCT::default();
     let dc = BeginPaint(hwnd, &mut paint);
-    if let Some(brush) = STATE.lock().ok().and_then(|g| g.as_ref().map(|s| s.header)) {
-        let dpi = GetDpiForWindow(hwnd).max(96);
-        let rect = RECT { left: 0, top: 0, right: px(dpi, 900), bottom: px(dpi, 112) };
-        let _ = FillRect(dc, &rect, brush);
-        if let Ok(icon) = LoadIconW(Some(module_instance()), PCWSTR(1 as *const u16)) {
-            let side = px(dpi, 48);
-            let _ = DrawIconEx(dc, px(dpi, 18), px(dpi, 28), icon, side, side, 0, None, DI_NORMAL);
+    let dpi = GetDpiForWindow(hwnd).max(96);
+    let (brush, accent, step, percent, status) = STATE
+        .lock()
+        .ok()
+        .and_then(|guard| {
+            guard.as_ref().map(|state| {
+                (state.header, state.accent, state.step, state.percent, state.status.clone())
+            })
+        })
+        .unwrap_or((HBRUSH::default(), HBRUSH::default(), 0, 0, String::new()));
+    let rect = RECT { left: 0, top: 0, right: px(dpi, 980), bottom: px(dpi, 118) };
+    let _ = FillRect(dc, &rect, brush);
+    let line = RECT { left: 0, top: px(dpi, 116), right: px(dpi, 980), bottom: px(dpi, 118) };
+    let _ = FillRect(dc, &line, accent);
+    if let Ok(icon) = LoadIconW(Some(module_instance()), PCWSTR(1 as *const u16)) {
+        let side = px(dpi, 48);
+        let _ = DrawIconEx(dc, px(dpi, 18), px(dpi, 22), icon, side, side, 0, None, DI_NORMAL);
+    }
+    let _ = SetBkMode(dc, TRANSPARENT);
+    let _ = SetTextColor(dc, COLORREF(0x00F0E8E2));
+    text_at(dc, dpi, 78, 16, 360, 28, "Doogle Pro");
+    let _ = SetTextColor(dc, COLORREF(0x00B8A394));
+    text_at(dc, dpi, 78, 44, 560, 20, "Version 1.0.0    Zero Google  ·  Zero Microsoft  ·  Local-First");
+    let badge = STATE.lock().ok().and_then(|g| g.as_ref().map(|s| s.badge.clone())).unwrap_or_default();
+    let _ = SetTextColor(dc, COLORREF(0x00EED322));
+    text_at(dc, dpi, 78, 66, 320, 20, &badge);
+    let steps = ["1  Welcome", "2  Import & Options", "3  Installing", "4  Ready"];
+    for (index, label) in steps.iter().enumerate() {
+        if index as i32 == step {
+            let _ = SetTextColor(dc, COLORREF(0x00F8BD38));
+        } else {
+            let _ = SetTextColor(dc, COLORREF(0x00B8A394));
         }
+        text_at(dc, dpi, 78 + index as i32 * 160, 90, 156, 18, label);
+    }
+    if step == 2 {
+        let track = RECT { left: px(dpi, 28), top: px(dpi, 150), right: px(dpi, 700), bottom: px(dpi, 176) };
+        let card = STATE.lock().ok().and_then(|g| g.as_ref().map(|s| s.card)).unwrap_or_default();
+        let _ = RoundRect(dc, track.left, track.top, track.right, track.bottom, px(dpi, 12), px(dpi, 12));
+        let _ = FillRect(dc, &track, card);
+        let width = ((track.right - track.left) as u32 * percent as u32 / 100) as i32;
+        let fill = RECT { left: track.left, top: track.top, right: track.left + width.max(px(dpi, 8)), bottom: track.bottom };
+        let _ = FillRect(dc, &fill, accent);
+        let _ = SetTextColor(dc, COLORREF(0x00F0E8E2));
+        text_at(dc, dpi, 28, 182, 660, 22, &format!("{percent}%  {status}"));
     }
     let _ = EndPaint(hwnd, &paint);
+}
+
+unsafe fn text_at(dc: HDC, dpi: u32, x: i32, y: i32, w: i32, h: i32, text: &str) {
+    let mut wide = wide_vec(text);
+    let mut rect = RECT { left: px(dpi, x), top: px(dpi, y), right: px(dpi, x + w), bottom: px(dpi, y + h) };
+    let _ = DrawTextW(dc, &mut wide, &mut rect, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+}
+
+unsafe fn erase_background(hwnd: HWND, dc: HDC) {
+    let mut rect = RECT::default();
+    let _ = GetClientRect(hwnd, &mut rect);
+    if let Some(brush) = STATE.lock().ok().and_then(|g| g.as_ref().map(|s| s.header)) {
+        let _ = FillRect(dc, &rect, brush);
+    }
 }
 
 unsafe fn color_static(wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let child = HWND(lparam.0 as *mut core::ffi::c_void);
     let id = GetDlgCtrlID(child);
     let dc = HDC(wparam.0 as *mut core::ffi::c_void);
-    if id == ID_TITLE || id == ID_TAG || id == ID_BADGE {
-        let _ = SetTextColor(dc, COLORREF(0x00FFFFFF));
-        let _ = SetBkColor(dc, COLORREF(0x0020120b));
-        if let Some(brush) = STATE.lock().ok().and_then(|g| g.as_ref().map(|s| s.header)) {
-            return LRESULT(brush.0 as isize);
-        }
-    }
-    LRESULT(GetSysColorBrush(COLOR_WINDOW).0 as isize)
+    let (page, card) = STATE
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|state| (state.header, state.card)))
+        .unwrap_or_default();
+    let edit = matches_id_edit(id);
+    let _ = SetTextColor(dc, if id == ID_BADGE { COLORREF(0x00EED322) } else { COLORREF(0x00F0E8E2) });
+    let brush = if edit { card } else { page };
+    let _ = SetBkColor(dc, if edit { COLORREF(0x00332016) } else { COLORREF(0x002A170F) });
+    LRESULT(brush.0 as isize)
+}
+
+fn matches_id_edit(id: i32) -> bool {
+    matches!(id, ID_PATH | ID_SEARX | ID_VAULT | ID_SEARCH | ID_FALLBACK | ID_DEFAULT | ID_LOG | ID_SUMMARY)
 }
 
 fn show_step(hwnd: HWND, step: i32) {
@@ -455,13 +633,32 @@ unsafe fn read_request(hwnd: HWND) -> doogle_core::install::InstallRequest {
     request.desktop_shortcut = checked(hwnd, ID_DESKTOP);
     request.start_menu_shortcut = checked(hwnd, ID_START);
     request.register_programs = checked(hwnd, ID_APPS);
-    request.import_brave = checked(hwnd, ID_BRAVE);
+    request.browsers = BROWSER_CHOICES
+        .iter()
+        .filter(|(id, _, _)| checked(hwnd, *id))
+        .map(|(_, key, _)| (*key).to_string())
+        .collect();
+    request.close_browsers = checked(hwnd, ID_CLOSE);
     request.reset_wizard = checked(hwnd, ID_RESET);
-    request.searxng_url = if combo_index(hwnd, ID_SEARCH) == 1 {
+    request.search_engine = match combo_index(hwnd, ID_SEARCH) {
+        1 => "brave",
+        2 => "searxng",
+        3 => "startpage",
+        4 => "mojeek",
+        _ => "duckduckgo",
+    }
+    .into();
+    request.searxng_fallback = if combo_index(hwnd, ID_FALLBACK) == 1 {
+        "brave".into()
+    } else {
+        "duckduckgo".into()
+    };
+    request.searxng_url = if request.search_engine == "searxng" {
         get_text(hwnd, ID_SEARX)
     } else {
         String::new()
     };
+    request.vaultwarden_url = get_text(hwnd, ID_VAULT);
     request.password_builtin = checked(hwnd, ID_BUILTIN);
     request.password_bitwarden = checked(hwnd, ID_BITWARDEN);
     request.password_proton = checked(hwnd, ID_PROTON);
@@ -481,9 +678,10 @@ unsafe fn refresh_progress(hwnd: HWND) {
     if let Ok(bar) = GetDlgItem(Some(hwnd), ID_PROGRESS) {
         let _ = SendMessageW(bar, PBM_SETPOS, Some(WPARAM(percent as usize)), Some(LPARAM(0)));
     }
-    if let Ok(status_hwnd) = GetDlgItem(Some(hwnd), ID_STATUS) {
+        if let Ok(status_hwnd) = GetDlgItem(Some(hwnd), ID_STATUS) {
         set_text(status_hwnd, &status);
     }
+    let _ = InvalidateRect(Some(hwnd), None, false);
     if let Ok(list) = GetDlgItem(Some(hwnd), ID_LOG) {
         let _ = SendMessageW(list, LB_RESETCONTENT, Some(WPARAM(0)), Some(LPARAM(0)));
         for line in log {
@@ -587,7 +785,7 @@ unsafe fn button(parent: HWND, instance: HINSTANCE, dpi: u32, id: i32, text: &st
         WINDOW_EX_STYLE::default(),
         wide_pcwstr("BUTTON"),
         PCWSTR(wide.as_ptr()),
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
         px(dpi, x),
         px(dpi, y),
         px(dpi, w),
@@ -686,8 +884,10 @@ unsafe fn apply_font(hwnd: HWND) {
     let font = STATE.lock().ok().and_then(|g| g.as_ref().map(|s| s.font)).unwrap_or_default();
     let ids = [
         ID_TITLE, ID_TAG, ID_BADGE, 1400, 1404, ID_PATH, ID_BROWSE, ID_DESKTOP, ID_START, ID_APPS,
-        ID_BRAVE, ID_RESET, 1401, ID_SEARCH, 1405, ID_SEARX, 1402, ID_BUILTIN, ID_BITWARDEN, ID_PROTON,
-        1403, ID_DEFAULT, ID_STATUS, ID_LOG, ID_SUMMARY, ID_LAUNCH, ID_BACK, ID_NEXT, ID_CANCEL,
+        ID_BRAVE, ID_CHROME, ID_EDGE, ID_VIVALDI, ID_OPERA, ID_OPERAGX, ID_FIREFOX, ID_LIBREWOLF,
+        ID_CLOSE, ID_RESET, 1401, ID_SEARCH, 1405, ID_SEARX, ID_FALLBACK, 1402, ID_BUILTIN, ID_BITWARDEN,
+        ID_PROTON, 1406, 1407, ID_VAULT, 1403, ID_DEFAULT, ID_STATUS, ID_LOG, ID_SUMMARY, ID_LAUNCH,
+        ID_BACK, ID_NEXT, ID_CANCEL,
     ];
     for id in ids {
         if let Ok(child) = GetDlgItem(Some(hwnd), id) {

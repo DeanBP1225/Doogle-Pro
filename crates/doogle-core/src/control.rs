@@ -19,7 +19,8 @@ use crate::engine;
 use crate::fetch::Fetcher;
 use crate::guide::{extension_guide, shortcuts};
 use crate::paths::{resolve_download_dir, Layout};
-use crate::search::{self, ProbeCache, SearchChoice};
+use crate::migrate;
+use crate::search::{self, ProbeCache, SearchEngine};
 use crate::settings::{sanitize_profile_name, Settings};
 use crate::themes::{self, builtin_themes};
 use crate::updates::{self, UpdateReport};
@@ -226,6 +227,15 @@ impl ControlCenter {
         if request.path == "/api/speed-dial" && request.method == "GET" {
             return self.speed_dial_response();
         }
+        if request.path == "/api/search/live" && request.method == "GET" {
+            let (choice, _) = self.resolved_search();
+            let mut response = Response::json(
+                200,
+                json!({"ok": true, "engine": search::engine_id(choice), "label": search::engine_label(choice)}),
+            );
+            response.extra.push(("Access-Control-Allow-Origin".into(), "*".into()));
+            return response;
+        }
         if request.path == "/api/privacy/allowlist" && request.method == "POST" {
             return self.post_allowlist(request);
         }
@@ -250,6 +260,7 @@ impl ControlCenter {
             ("POST", "/api/pins") => self.post_pins(request),
             ("POST", "/api/webstore") => self.post_webstore(),
             ("POST", "/api/passwords") => self.post_passwords(request),
+            ("POST", "/api/passwords/csv") => self.post_password_csv(request),
             ("POST", "/api/memory") => self.post_memory(request),
             ("GET", "/api/speed-dial") => self.speed_dial_response(),
             ("POST", "/api/speed-dial") => self.post_speed_dial(request),
@@ -261,13 +272,21 @@ impl ControlCenter {
         }
     }
 
-    fn search_location(&mut self, query: &str) -> String {
+    fn resolved_search(&mut self) -> (SearchEngine, bool) {
+        let engine = search::resolve_engine(&self.settings.search_engine, &self.settings.searxng_url);
         let configured = search::normalize_searxng(&self.settings.searxng_url);
-        let reachable = match &configured {
-            Some(url) => self.cached_probe(url),
-            None => false,
+        let reachable = match (&engine, &configured) {
+            (SearchEngine::Searxng, Some(url)) => self.cached_probe(url),
+            _ => false,
         };
-        let choice = search::choose_search(configured.as_deref(), reachable);
+        let fallback = search::parse_engine(&self.settings.searxng_fallback)
+            .unwrap_or(SearchEngine::DuckDuckGo);
+        (search::choose_search(engine, fallback, reachable), reachable)
+    }
+
+    fn search_location(&mut self, query: &str) -> String {
+        let (choice, _) = self.resolved_search();
+        let configured = search::normalize_searxng(&self.settings.searxng_url);
         search::search_url(choice, configured.as_deref(), query)
     }
 
@@ -288,9 +307,15 @@ impl ControlCenter {
 
     fn status_value(&mut self) -> Value {
         let state = engine::load_state(&self.layout.engine_root()).unwrap_or_default();
-        let configured = search::normalize_searxng(&self.settings.searxng_url);
-        let reachable = configured.as_ref().map(|url| self.cached_probe(url));
-        let choice = search::choose_search(configured.as_deref(), reachable.unwrap_or(false));
+        let (choice, reachable_flag) = self.resolved_search();
+        let reachable = if matches!(
+            search::resolve_engine(&self.settings.search_engine, &self.settings.searxng_url),
+            SearchEngine::Searxng
+        ) {
+            Some(reachable_flag)
+        } else {
+            None
+        };
         let download = resolve_download_dir(
             &self.settings.download_dir,
             dirs::download_dir(),
@@ -308,10 +333,15 @@ impl ControlCenter {
             },
             "search": {
                 "searxng_url": self.settings.searxng_url,
-                "effective": match choice { SearchChoice::Searxng => "searxng", SearchChoice::DuckDuckGo => "duckduckgo" },
+                "engine": self.settings.search_engine,
+                "fallback": self.settings.searxng_fallback,
+                "effective": search::engine_id(choice),
+                "label": search::engine_label(choice),
                 "reachable": reachable,
                 "public_default": "https://duckduckgo.com/?q={searchTerms}"
             },
+            "vaultwarden_url": self.settings.vaultwarden_url,
+            "browsers": detect_browsers_json(),
             "theme": self.settings.theme,
             "onboarding_complete": self.settings.onboarding_complete,
             "keep_signed_in": self.settings.keep_signed_in,
@@ -364,6 +394,21 @@ impl ControlCenter {
             }
             self.settings.searxng_url = url.trim().to_string();
             self.probe_cache = None;
+        }
+        if let Some(engine) = body.get("search_engine").and_then(Value::as_str) {
+            if search::parse_engine(engine).is_none() && !engine.trim().is_empty() {
+                return Response::json(400, json!({"ok": false, "error": "unknown search engine"}));
+            }
+            self.settings.search_engine = engine.trim().to_string();
+            self.probe_cache = None;
+        }
+        if let Some(fallback) = body.get("searxng_fallback").and_then(Value::as_str) {
+            if matches!(fallback, "duckduckgo" | "brave") {
+                self.settings.searxng_fallback = fallback.to_string();
+            }
+        }
+        if let Some(url) = body.get("vaultwarden_url").and_then(Value::as_str) {
+            self.settings.vaultwarden_url = url.trim().to_string();
         }
         if let Some(dir) = body.get("download_dir").and_then(Value::as_str) {
             self.settings.download_dir = dir.trim().to_string();
@@ -468,6 +513,64 @@ impl ControlCenter {
         response
     }
 
+    fn import_detected(&mut self, body: &Value) -> Response {
+        let local = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+        let roaming = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
+        let ids = if body.get("all_detected").and_then(Value::as_bool) == Some(true) {
+            migrate::detect_installed(&local, &roaming)
+                .into_iter()
+                .map(|browser| browser.id)
+                .collect::<Vec<_>>()
+        } else {
+            body.get("browsers")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let report = migrate::migrate_browsers(
+            &ids,
+            &local,
+            &roaming,
+            &self.layout.extensions_root(),
+            &self.layout.profile_dir(&self.settings.profile_directory),
+        );
+        Response::json(
+            200,
+            json!({
+                "ok": true,
+                "message": report.lines.join(" "),
+                "bookmarks_added": report.bookmarks_added,
+                "copied_extensions": report.extensions_copied,
+                "settings_files": report.settings_files,
+                "locks_skipped": report.locks_skipped,
+                "lines": report.lines
+            }),
+        )
+    }
+
+    fn post_password_csv(&self, request: &Request) -> Response {
+        if request.body.is_empty() {
+            return Response::json(400, json!({"ok": false, "error": "the CSV was empty"}));
+        }
+        match migrate::store_password_csv(
+            &self.layout.profile_dir(&self.settings.profile_directory),
+            &request.body,
+        ) {
+            Ok(path) => Response::json(200, json!({
+                "ok": true,
+                "path": path.display().to_string(),
+                "message": "Saved the password CSV in the Doogle Pro profile. Windows keeps another browser's built-in passwords inside that browser. Bitwarden and Vaultwarden sync on their own once the extension settings were copied. In Doogle Pro, open the password manager and choose Import to load this CSV."
+            })),
+            Err(err) => Response::json(500, json!({"ok": false, "error": err})),
+        }
+    }
+
     fn post_onboarding_complete(&mut self) -> Response {
         self.settings.onboarding_complete = true;
         self.settings.setup_wizard_version = crate::settings::SETUP_WIZARD_VERSION;
@@ -479,6 +582,11 @@ impl ControlCenter {
 
     fn post_import(&mut self, request: &Request) -> Response {
         let body = json_body(request).unwrap_or(json!({}));
+        if body.get("all_detected").and_then(Value::as_bool) == Some(true)
+            || body.get("browsers").and_then(Value::as_array).is_some()
+        {
+            return self.import_detected(&body);
+        }
         let source = body
             .get("source")
             .and_then(Value::as_str)
@@ -504,13 +612,25 @@ impl ControlCenter {
             root.join("Default")
         };
         let copied = if profile_path.is_dir() {
-            brave::copy_user_extensions(&profile_path, &self.layout.extensions_root())
+            brave::copy_user_extensions_named(
+                &profile_path,
+                &self.layout.extensions_root(),
+                source,
+            )
         } else {
             brave::CopyReport {
                 copied: Vec::new(),
                 skipped: Vec::new(),
             }
         };
+        let dest_profile = self.layout.profile_dir(&self.settings.profile_directory);
+        let mut settings_files = 0;
+        let mut locks = 0;
+        for extension in &copied.copied {
+            let copy = migrate::copy_extension_settings(&profile_path, &extension.id, &dest_profile);
+            settings_files += copy.files;
+            locks += copy.locks_skipped;
+        }
         match brave::import_brave(
             &root,
             profile,
@@ -522,9 +642,11 @@ impl ControlCenter {
                 body["copied_extensions"] = json!(copied.copied.len());
                 if let Some(message) = body.get_mut("message") {
                     *message = json!(format!(
-                        "{} Copied {} extension(s) into Doogle Pro. They load on the next start.",
+                        "{} Copied {} extension(s) and {} setting file(s), skipping {} lock file(s). They load on the next start. Bitwarden keeps its Vaultwarden server when its extension settings were copied. Built-in browser passwords stay in the other browser; export a CSV and use Import passwords CSV here.",
                         message.as_str().unwrap_or("Import finished."),
-                        copied.copied.len()
+                        copied.copied.len(),
+                        settings_files,
+                        locks
                     ));
                 }
                 Response::json(200, body)
@@ -657,6 +779,12 @@ impl ControlCenter {
         if let Some(value) = body.get("proton").and_then(Value::as_bool) {
             self.settings.password_proton = value;
         }
+        if let Some(url) = body.get("vaultwarden_url").and_then(Value::as_str) {
+            self.settings.vaultwarden_url = url.trim().to_string();
+            if !self.settings.vaultwarden_url.is_empty() {
+                self.settings.password_bitwarden = true;
+            }
+        }
         if let Some(value) = body.get("default").and_then(Value::as_str) {
             if matches!(value, "builtin" | "bitwarden" | "proton") {
                 self.settings.password_default = value.to_string();
@@ -770,8 +898,8 @@ impl ControlCenter {
             .collect::<String>();
         let state = engine::load_state(&self.layout.engine_root()).unwrap_or_default();
         let configured = search::normalize_searxng(&self.settings.searxng_url);
-        let reachable = configured.as_ref().map(|url| self.cached_probe(url));
-        let choice = search::choose_search(configured.as_deref(), reachable.unwrap_or(false));
+        let (choice, reachable_flag) = self.resolved_search();
+        let reachable = Some(reachable_flag);
         let app_update = updates::load_app_update(&self.layout.app_update_path());
         let input = DiagnosticInput {
             app_version: VERSION.into(),
@@ -785,10 +913,7 @@ impl ControlCenter {
             theme: self.settings.theme.clone(),
             searxng_configured: configured.is_some(),
             searxng_reachable: reachable,
-            effective_search: match choice {
-                SearchChoice::Searxng => "searxng".into(),
-                SearchChoice::DuckDuckGo => "duckduckgo".into(),
-            },
+            effective_search: search::engine_id(choice).into(),
             ublock_enabled: self.settings.ublock_enabled,
             ublock_installed: installed_ublock_dir(&self.layout.extensions_root()).is_some(),
             hardware_acceleration: self.settings.hardware_acceleration,
@@ -813,6 +938,25 @@ impl ControlCenter {
             json!({"ok": true, "file": dest.display().to_string(), "bytes": bytes}),
         )
     }
+}
+
+fn detect_browsers_json() -> Value {
+    let local = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+    let roaming = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
+    let browsers = migrate::detect_installed(&local, &roaming)
+        .into_iter()
+        .map(|browser| {
+            json!({
+                "id": browser.id,
+                "name": browser.name,
+                "family": match browser.family {
+                    migrate::BrowserFamily::Chromium => "chromium",
+                    migrate::BrowserFamily::Gecko => "gecko",
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    Value::Array(browsers)
 }
 
 fn brave_response(report: &BraveImportReport) -> Value {

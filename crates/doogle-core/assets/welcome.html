@@ -251,10 +251,10 @@
       h.textContent = "Choose search";
       const p = document.createElement("p");
       p.className = "sub";
-      p.textContent = "DuckDuckGo works on any PC. A Doogle SearXNG address is used only while it answers, then search falls back to DuckDuckGo.";
+      p.textContent = "DuckDuckGo is the default. Brave Search, Startpage, and Mojeek never use Google or Microsoft. Doogle SearXNG is used only while it answers, then search falls back to Brave Search or DuckDuckGo.";
       const grid = document.createElement("div");
       grid.className = "choices";
-      [["duckduckgo", "DuckDuckGo", "Ready now. Nothing else to configure."], ["searxng", "Doogle SearXNG", "Optional. Used when it is reachable."]].forEach(function (item) {
+      [["duckduckgo", "DuckDuckGo", "Ready now. Nothing else to configure."], ["brave", "Brave Search", "Independent index."], ["startpage", "Startpage", "Private results from an independent index."], ["mojeek", "Mojeek", "Its own crawler. No Google or Microsoft."], ["searxng", "Doogle SearXNG", "Used when it is reachable."]].forEach(function (item) {
         const card = document.createElement("button");
         card.type = "button";
         card.className = "choice" + (searchMode === item[0] ? " active" : "");
@@ -345,7 +345,7 @@
     }
     function saveSearch() {
       const url = searchMode === "searxng" ? document.getElementById("searx").value : "";
-      return api("/api/settings", { method: "POST", body: JSON.stringify({ searxng_url: url }) });
+      return api("/api/settings", { method: "POST", body: JSON.stringify({ search_engine: searchMode, searxng_url: url, searxng_fallback: "duckduckgo" }) });
     }
     function finish() {
       api("/api/onboarding/complete", { method: "POST", body: "{}" })

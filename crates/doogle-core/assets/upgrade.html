@@ -16,11 +16,11 @@
 <body>
 <main>
   <h1>Finish setup</h1>
-  <p>Your bookmarks and settings are still here. This update adds a password manager choice and one-click Brave import.</p>
+  <p>Your bookmarks and settings are still here. This update can import Brave, Chrome, Edge, Vivaldi, Opera, Firefox, and LibreWolf without changing those browsers.</p>
   <section>
-    <h2>Import Brave extensions and bookmarks</h2>
-    <p>Brave's files are only read. Compatible unpacked extensions, including Bitwarden when it is installed there, are copied into Doogle Pro.</p>
-    <button id="brave" type="button">Import Brave extensions and bookmarks</button>
+    <h2>Import bookmarks, extensions, and extension settings</h2>
+    <p>The copy is read-only. Extension IDs stay the same, so Bitwarden keeps its Vaultwarden server and other extensions keep their saved settings. Built-in browser passwords stay locked in the other browser; export a CSV if you want those too.</p>
+    <button id="brave" type="button">Import detected browsers</button>
     <p id="brave-status"></p>
   </section>
   <section>
@@ -52,7 +52,7 @@ async function api(path, body) {
 }
 document.getElementById("brave").onclick = () => {
   document.getElementById("brave-status").textContent = "Reading Brave…";
-  api("/api/import", { source: "brave" }).then(data => {
+  api("/api/import", { all_detected: true }).then(data => {
     document.getElementById("brave-status").textContent = data.message || "Imported.";
   }).catch(err => { document.getElementById("brave-status").textContent = err.message; });
 };

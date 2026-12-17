@@ -372,8 +372,10 @@ pub fn extension_dirs(layout: &Layout, settings: &Settings) -> Vec<String> {
     if let Ok(imported) = fs::read_dir(layout.extensions_root()) {
         for entry in imported.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if (name.starts_with("brave-") || name == "imported")
+            if (name.contains('-') || name == "imported")
                 && entry.path().join("manifest.json").is_file()
+                && name != "privacy-shield"
+                && name != "chromium-web-store"
             {
                 dirs.push(entry.path().display().to_string());
             }

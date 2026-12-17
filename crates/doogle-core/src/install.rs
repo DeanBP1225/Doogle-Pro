@@ -113,9 +113,13 @@ pub struct InstallRequest {
     pub desktop_shortcut: bool,
     pub start_menu_shortcut: bool,
     pub register_programs: bool,
-    pub import_brave: bool,
+    pub browsers: Vec<String>,
+    pub close_browsers: bool,
     pub reset_wizard: bool,
+    pub search_engine: String,
     pub searxng_url: String,
+    pub searxng_fallback: String,
+    pub vaultwarden_url: String,
     pub password_builtin: bool,
     pub password_bitwarden: bool,
     pub password_proton: bool,
@@ -123,7 +127,14 @@ pub struct InstallRequest {
 }
 
 pub fn apply_quick_settings(settings: &mut crate::settings::Settings, request: &InstallRequest) {
+    settings.search_engine = request.search_engine.trim().to_string();
     settings.searxng_url = request.searxng_url.trim().to_string();
+    settings.searxng_fallback = if request.searxng_fallback == "brave" {
+        "brave".into()
+    } else {
+        "duckduckgo".into()
+    };
+    settings.vaultwarden_url = request.vaultwarden_url.trim().to_string();
     settings.password_builtin = request.password_builtin || request.password_default == "builtin";
     settings.password_bitwarden = request.password_bitwarden || request.password_default == "bitwarden";
     settings.password_proton = request.password_proton || request.password_default == "proton";
@@ -310,9 +321,13 @@ mod tests {
             desktop_shortcut: true,
             start_menu_shortcut: false,
             register_programs: true,
-            import_brave: true,
+            browsers: vec!["brave".into()],
+            close_browsers: true,
             reset_wizard: true,
+            search_engine: "mojeek".into(),
             searxng_url: String::new(),
+            searxng_fallback: "brave".into(),
+            vaultwarden_url: "https://vault.example".into(),
             password_builtin: false,
             password_bitwarden: true,
             password_proton: true,
@@ -322,6 +337,9 @@ mod tests {
         assert!(!settings.onboarding_complete);
         assert_eq!(settings.setup_wizard_version, 0);
         assert!(settings.searxng_url.is_empty());
+        assert_eq!(settings.search_engine, "mojeek");
+        assert_eq!(settings.searxng_fallback, "brave");
+        assert_eq!(settings.vaultwarden_url, "https://vault.example");
         assert_eq!(settings.password_default, "proton");
         assert!(settings.password_proton);
         assert!(!brave_is_installed(Path::new(r"C:\empty")));
