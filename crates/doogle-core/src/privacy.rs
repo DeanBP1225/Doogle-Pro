@@ -124,6 +124,7 @@ pub fn preference_overlay(input: &LaunchInput<'_>) -> Value {
             "name": input.profile_directory
         },
         "privacy_sandbox": {"apis_enabled": false, "apis_enabled_v2": false},
+        "extensions": {"ui": {"developer_mode": true}},
         "bookmark_bar": {"show_on_all_tabs": input.show_bookmark_bar},
         "download": {
             "default_directory": input.download_dir.display().to_string(),
@@ -247,6 +248,8 @@ mod tests {
         assert_eq!(prefs["enable_do_not_track"], true);
         assert_eq!(prefs["https_only_mode_enabled"], true);
         assert_eq!(prefs["bookmark_bar"]["show_on_all_tabs"], true);
+        assert_eq!(prefs["extensions"]["ui"]["developer_mode"], true);
+        assert_eq!(prefs["profile"]["block_third_party_cookies"], true);
         assert_eq!(prefs["download"]["prompt_for_download"], false);
         assert_eq!(prefs["profile"]["block_third_party_cookies"], true);
         assert_eq!(

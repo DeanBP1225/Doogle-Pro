@@ -214,6 +214,18 @@ impl ControlCenter {
         if request.path == "/api/theme/engine" && request.method == "POST" {
             return self.post_theme_engine(request);
         }
+        if request.path == "/api/privacy/allowlist" && request.method == "GET" {
+            return self.allowlist_response();
+        }
+        if request.path == "/api/pins" && request.method == "GET" {
+            return self.pins_response();
+        }
+        if request.path == "/api/privacy/allowlist" && request.method == "POST" {
+            return self.post_allowlist(request);
+        }
+        if request.path == "/api/pins" && request.method == "POST" {
+            return self.post_pins(request);
+        }
         if !request.path.starts_with("/api/") {
             return Response::json(404, json!({"ok": false, "error": "not found"}));
         }
@@ -226,6 +238,11 @@ impl ControlCenter {
             ("POST", "/api/theme") => self.post_theme(request),
             ("POST", "/api/onboarding/complete") => self.post_onboarding_complete(),
             ("POST", "/api/import") => self.post_import(request),
+            ("GET", "/api/privacy/allowlist") => self.allowlist_response(),
+            ("POST", "/api/privacy/allowlist") => self.post_allowlist(request),
+            ("GET", "/api/pins") => self.pins_response(),
+            ("POST", "/api/pins") => self.post_pins(request),
+            ("POST", "/api/webstore") => self.post_webstore(),
             ("POST", "/api/updates/check") => self.post_updates(),
             ("POST", "/api/blocking") => self.post_blocking(request),
             ("POST", "/api/brave/import") => self.post_brave(request),
@@ -287,6 +304,8 @@ impl ControlCenter {
             },
             "theme": self.settings.theme,
             "onboarding_complete": self.settings.onboarding_complete,
+            "keep_signed_in": self.settings.keep_signed_in,
+            "permanent_pins": crate::shield::permanent_pin_startup_urls(&self.settings.permanent_pins),
             "toolbar_note": self.toolbar_note,
             "toolbar_explanation": themes::toolbar_theme_explanation(),
             "themes": builtin_themes().iter().map(themes::theme_live_json).collect::<Vec<_>>(),
@@ -459,6 +478,20 @@ impl ControlCenter {
                 )
             }
         };
+        let chosen = profile.unwrap_or("Default");
+        let profile_path = if root.join(chosen).is_dir() {
+            root.join(chosen)
+        } else {
+            root.join("Default")
+        };
+        let copied = if profile_path.is_dir() {
+            brave::copy_user_extensions(&profile_path, &self.layout.extensions_root())
+        } else {
+            brave::CopyReport {
+                copied: Vec::new(),
+                skipped: Vec::new(),
+            }
+        };
         match brave::import_brave(
             &root,
             profile,
@@ -466,7 +499,16 @@ impl ControlCenter {
         ) {
             Ok(report) => {
                 self.brave_listed = Some(report.extensions.listed.len());
-                Response::json(200, brave_response(&report))
+                let mut body = brave_response(&report);
+                body["copied_extensions"] = json!(copied.copied.len());
+                if let Some(message) = body.get_mut("message") {
+                    *message = json!(format!(
+                        "{} Copied {} extension(s) into Doogle Pro. They load on the next start.",
+                        message.as_str().unwrap_or("Import finished."),
+                        copied.copied.len()
+                    ));
+                }
+                Response::json(200, body)
             }
             Err(err) => Response::json(400, json!({"ok": false, "error": err})),
         }
@@ -503,6 +545,82 @@ impl ControlCenter {
                     "ok": true,
                     "message": format!("uBlock Origin {version} is installed. It loads the next time Chromium starts.")
                 }),
+            ),
+            Err(err) => Response::json(502, json!({"ok": false, "error": err})),
+        }
+    }
+
+    fn allowlist_response(&self) -> Response {
+        let mut response = Response::json(
+            200,
+            json!({"ok": true, "hosts": self.settings.keep_signed_in}),
+        );
+        response
+            .extra
+            .push(("Access-Control-Allow-Origin".into(), "*".into()));
+        response
+    }
+
+    fn pins_response(&self) -> Response {
+        let mut response = Response::json(
+            200,
+            json!({"ok": true, "urls": crate::shield::permanent_pin_startup_urls(&self.settings.permanent_pins)}),
+        );
+        response
+            .extra
+            .push(("Access-Control-Allow-Origin".into(), "*".into()));
+        response
+    }
+
+    fn post_allowlist(&mut self, request: &Request) -> Response {
+        let body = json_body(request).unwrap_or(json!({}));
+        if let Some(host) = body.get("add").and_then(Value::as_str) {
+            let host = crate::shield::registrable_site(host);
+            if !host.is_empty()
+                && !self
+                    .settings
+                    .keep_signed_in
+                    .iter()
+                    .any(|item| item == &host)
+            {
+                self.settings.keep_signed_in.push(host);
+            }
+        }
+        if let Some(host) = body.get("remove").and_then(Value::as_str) {
+            let host = crate::shield::registrable_site(host);
+            self.settings.keep_signed_in.retain(|item| item != &host);
+        }
+        if let Err(err) = self.settings.save(&self.layout.settings_path()) {
+            return Response::json(500, json!({"ok": false, "error": err}));
+        }
+        self.allowlist_response()
+    }
+
+    fn post_pins(&mut self, request: &Request) -> Response {
+        let body = json_body(request).unwrap_or(json!({}));
+        if let Some(url) = body.get("add").and_then(Value::as_str) {
+            if let Some(url) = crate::shield::normalize_pin_url(url) {
+                if !self.settings.permanent_pins.iter().any(|item| item == &url) {
+                    self.settings.permanent_pins.push(url);
+                }
+            }
+        }
+        if let Some(url) = body.get("remove").and_then(Value::as_str) {
+            if let Some(url) = crate::shield::normalize_pin_url(url) {
+                self.settings.permanent_pins.retain(|item| item != &url);
+            }
+        }
+        if let Err(err) = self.settings.save(&self.layout.settings_path()) {
+            return Response::json(500, json!({"ok": false, "error": err}));
+        }
+        self.pins_response()
+    }
+
+    fn post_webstore(&mut self) -> Response {
+        match crate::blocking::install_webstore(&self.layout, self.fetcher.as_ref()) {
+            Ok(version) => Response::json(
+                200,
+                json!({"ok": true, "message": format!("Chromium Web Store helper {version} is installed and will load on the next start.")}),
             ),
             Err(err) => Response::json(502, json!({"ok": false, "error": err})),
         }

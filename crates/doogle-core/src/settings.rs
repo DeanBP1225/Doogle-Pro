@@ -66,6 +66,12 @@ pub struct Settings {
     /// First-run wizard. Stays off until the user finishes or skips it.
     #[serde(default)]
     pub onboarding_complete: bool,
+    /// Sites that keep cookies when everything else is wiped. Hosts only.
+    #[serde(default)]
+    pub keep_signed_in: Vec<String>,
+    /// Tabs that reopen pinned at the left on every start.
+    #[serde(default)]
+    pub permanent_pins: Vec<String>,
 }
 
 impl Default for Settings {
@@ -85,6 +91,8 @@ impl Default for Settings {
             restore_on_startup: true,
             local_port: DEFAULT_LOCAL_PORT,
             onboarding_complete: false,
+            keep_signed_in: Vec::new(),
+            permanent_pins: Vec::new(),
         }
     }
 }

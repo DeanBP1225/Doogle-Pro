@@ -296,6 +296,135 @@ fn resolve_message(extension_version_dir: &Path, manifest: &Value, raw: &str) ->
     raw.to_string()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopiedExtension {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub path: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedExtension {
+    pub id: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyReport {
+    pub copied: Vec<CopiedExtension>,
+    pub skipped: Vec<SkippedExtension>,
+}
+
+pub fn manifest_is_loadable(value: &Value) -> Result<(), String> {
+    let version = value
+        .get("manifest_version")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if version != 2 && version != 3 {
+        return Err("manifest version is not 2 or 3".into());
+    }
+    if value
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .is_empty()
+    {
+        return Err("manifest has no name".into());
+    }
+    let theme_only = value.get("theme").is_some()
+        && value.get("background").is_none()
+        && value.get("content_scripts").is_none()
+        && value.get("action").is_none()
+        && value.get("browser_action").is_none();
+    if theme_only {
+        return Err("theme packs are not copied".into());
+    }
+    Ok(())
+}
+
+pub fn copy_user_extensions(profile: &Path, dest_root: &Path) -> CopyReport {
+    let report = list_extensions(profile);
+    let mut copied = Vec::new();
+    let mut skipped = Vec::new();
+    for _ in 0..report.skipped_components {
+        skipped.push(SkippedExtension {
+            id: "component".into(),
+            reason: "Chromium component extension".into(),
+        });
+    }
+    for listed in report.listed {
+        let source = profile
+            .join("Extensions")
+            .join(&listed.id)
+            .join(&listed.version);
+        let manifest_path = source.join("manifest.json");
+        let text = match read_to_string(&manifest_path) {
+            Ok(text) => text,
+            Err(err) => {
+                skipped.push(SkippedExtension {
+                    id: listed.id,
+                    reason: err,
+                });
+                continue;
+            }
+        };
+        let value: Value = match serde_json::from_str(&text) {
+            Ok(value) => value,
+            Err(err) => {
+                skipped.push(SkippedExtension {
+                    id: listed.id,
+                    reason: err.to_string(),
+                });
+                continue;
+            }
+        };
+        if let Err(err) = manifest_is_loadable(&value) {
+            skipped.push(SkippedExtension {
+                id: listed.id,
+                reason: err,
+            });
+            continue;
+        }
+        let dest = dest_root.join("imported").join(&listed.id);
+        if let Err(err) = copy_dir_readonly(&source, &dest) {
+            skipped.push(SkippedExtension {
+                id: listed.id,
+                reason: err,
+            });
+            continue;
+        }
+        copied.push(CopiedExtension {
+            id: listed.id,
+            name: listed.name,
+            version: listed.version,
+            path: dest,
+        });
+    }
+    CopyReport { copied, skipped }
+}
+
+fn copy_dir_readonly(source: &Path, dest: &Path) -> Result<(), String> {
+    fs::create_dir_all(dest).map_err(|err| err.to_string())?;
+    for entry in fs::read_dir(source).map_err(|err| err.to_string())? {
+        let entry = entry.map_err(|err| err.to_string())?;
+        let name = entry.file_name();
+        let name_text = name.to_string_lossy();
+        if name_text.contains("..") {
+            continue;
+        }
+        let target = dest.join(&name);
+        if entry.path().is_dir() {
+            copy_dir_readonly(&entry.path(), &target)?;
+        } else {
+            let bytes = fs::read(entry.path()).map_err(|err| err.to_string())?;
+            fs::write(&target, bytes).map_err(|err| err.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 pub fn import_brave(
     brave_root: &Path,
     profile_folder: Option<&str>,
@@ -473,6 +602,14 @@ mod tests {
         assert_eq!(report.extensions.listed.len(), 1);
         assert_eq!(report.extensions.listed[0].name, "Example Shield");
         assert_eq!(report.extensions.listed[0].version, "1.2.0");
+        let copied = copy_user_extensions(&profile, &dir.join("ext"));
+        assert_eq!(copied.copied.len(), 1);
+        assert!(copied.copied[0].path.join("manifest.json").is_file());
+        assert!(copied
+            .skipped
+            .iter()
+            .any(|item| item.reason.contains("component")));
+        assert_eq!(snapshot(&brave), before);
         let saved = fs::read_to_string(doogle.join("Bookmarks")).unwrap();
         assert!(saved.contains("Work"));
         assert!(saved.contains("https://example.com/specs"));

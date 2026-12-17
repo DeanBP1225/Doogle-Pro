@@ -7,7 +7,10 @@ use crate::checksum::verify_file;
 use crate::engine::extract_zip;
 use crate::fetch::Fetcher;
 use crate::paths::Layout;
-use crate::releases::{select_ublock_asset, UBLOCK_RELEASE_API};
+use crate::releases::{
+    crx_zip_payload, select_ublock_asset, select_webstore_asset, UBLOCK_RELEASE_API,
+    WEBSTORE_RELEASE_API,
+};
 
 pub fn find_manifest(root: &Path) -> Option<PathBuf> {
     fn walk(dir: &Path, depth: u32, found: &mut Option<(u32, PathBuf)>) {
@@ -67,6 +70,34 @@ pub fn install_ublock(layout: &Layout, fetcher: &dyn Fetcher) -> Result<String, 
     extract_zip(&zip_path, &dest)?;
     if installed_ublock_dir(&layout.extensions_root()).is_none() {
         return Err("uBlock archive does not contain manifest.json".into());
+    }
+    Ok(asset.version)
+}
+
+pub fn install_webstore(layout: &Layout, fetcher: &dyn Fetcher) -> Result<String, String> {
+    let release = fetcher.get_text(WEBSTORE_RELEASE_API)?;
+    let asset = select_webstore_asset(&release)?;
+    let download = layout.updates_root().join(format!(
+        "webstore-{}-{}.bin",
+        asset.version,
+        &asset.sha256[..12]
+    ));
+    fetcher.get_to(&asset.url, &download)?;
+    let bytes = fs::read(&download).map_err(|err| err.to_string())?;
+    if let Err(err) = verify_file(&download, &asset.sha256) {
+        let _ = fs::remove_file(&download);
+        return Err(err);
+    }
+    let zip_bytes = crx_zip_payload(&bytes)?.to_vec();
+    let zip_path = layout.updates_root().join("webstore.zip");
+    fs::write(&zip_path, zip_bytes).map_err(|err| err.to_string())?;
+    let dest = layout.extensions_root().join("chromium-web-store");
+    if dest.exists() {
+        fs::remove_dir_all(&dest).map_err(|err| err.to_string())?;
+    }
+    extract_zip(&zip_path, &dest)?;
+    if find_manifest(&dest).is_none() {
+        return Err("Chromium Web Store helper archive has no manifest.json".into());
     }
     Ok(asset.version)
 }

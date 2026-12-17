@@ -8,6 +8,8 @@ use crate::checksum::normalize_sha256;
 pub const ENGINE_RELEASE_API: &str =
     "https://api.github.com/repos/ungoogled-software/ungoogled-chromium-windows/releases/latest";
 pub const UBLOCK_RELEASE_API: &str = "https://api.github.com/repos/gorhill/uBlock/releases/latest";
+pub const WEBSTORE_RELEASE_API: &str =
+    "https://api.github.com/repos/NeverDecaf/chromium-web-store/releases/latest";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteAsset {
@@ -32,6 +34,45 @@ pub fn select_engine_asset(release_json: &str) -> Result<RemoteAsset, String> {
         is_windows_x64_engine_zip,
         "Ungoogled Chromium Windows x64 zip",
     )
+}
+
+pub fn select_webstore_asset(release_json: &str) -> Result<RemoteAsset, String> {
+    select_asset(
+        release_json,
+        is_webstore_package,
+        "Chromium Web Store helper",
+    )
+}
+
+pub fn is_webstore_package(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    (name.ends_with(".crx") || name.ends_with(".zip"))
+        && name.contains("chromium")
+        && !name.contains("firefox")
+}
+
+pub fn crx_zip_payload(bytes: &[u8]) -> Result<&[u8], String> {
+    if bytes.starts_with(b"PK") {
+        return Ok(bytes);
+    }
+    if bytes.len() < 16 || &bytes[0..4] != b"Cr24" {
+        return Err("not a crx package".into());
+    }
+    let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+    let start = if version == 3 {
+        let header = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+        12 + header
+    } else if version == 2 {
+        let public_key = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+        let signature = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        16 + public_key + signature
+    } else {
+        return Err(format!("unsupported crx version {version}"));
+    };
+    if start > bytes.len() {
+        return Err("crx header is truncated".into());
+    }
+    Ok(&bytes[start..])
 }
 
 pub fn select_ublock_asset(release_json: &str) -> Result<RemoteAsset, String> {
@@ -261,5 +302,25 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("sha256"));
+    }
+
+    #[test]
+    fn crx_payload_starts_at_the_zip() {
+        let mut bytes = b"Cr24".to_vec();
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(&4u32.to_le_bytes());
+        bytes.extend_from_slice(b"head");
+        bytes.extend_from_slice(b"PK\x03\x04zip");
+        assert_eq!(crx_zip_payload(&bytes).unwrap(), b"PK\x03\x04zip");
+        let json = r#"{
+          "tag_name": "1.0.0",
+          "assets": [{
+            "name": "Chromium.Web.Store.crx",
+            "browser_download_url": "https://example.invalid/store.crx",
+            "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }]
+        }"#;
+        let asset = select_webstore_asset(json).unwrap();
+        assert!(asset.name.ends_with(".crx"));
     }
 }

@@ -202,7 +202,9 @@ pub fn stage_zip(
         let _ = fs::remove_dir_all(&partial);
         return Err(err);
     }
-    if find_chrome(&partial).is_none() {
+    if let Some(chrome) = find_chrome(&partial) {
+        let _ = crate::peicon::patch_exe_icon(&chrome, &crate::icon::build_ico());
+    } else {
         let _ = fs::remove_dir_all(&partial);
         return Err("archive does not contain chrome.exe".into());
     }

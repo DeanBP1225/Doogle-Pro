@@ -25,6 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 struct Watch {
     browser_pid: u32,
     engine: String,
+    icon: String,
     big: isize,
     small: isize,
 }
@@ -48,6 +49,7 @@ pub fn paint_browser_icons(
         *guard = Some(Watch {
             browser_pid,
             engine: engine_dir.display().to_string().to_ascii_lowercase(),
+            icon: icon_path.display().to_string(),
             big,
             small,
         });
@@ -95,11 +97,12 @@ unsafe extern "system" fn enum_window(hwnd: HWND, _: LPARAM) -> BOOL {
         Some((
             watch.browser_pid,
             watch.engine.clone(),
+            watch.icon.clone(),
             watch.big,
             watch.small,
         ))
     });
-    let Some((browser_pid, engine, big, small)) = snapshot else {
+    let Some((browser_pid, engine, icon, big, small)) = snapshot else {
         return BOOL(1);
     };
     if !matches_browser(pid, browser_pid, &engine) {
@@ -121,6 +124,7 @@ unsafe extern "system" fn enum_window(hwnd: HWND, _: LPARAM) -> BOOL {
             Some(LPARAM(small)),
         );
     }
+    let _ = icon;
     BOOL(1)
 }
 

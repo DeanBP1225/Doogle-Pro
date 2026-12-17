@@ -175,7 +175,12 @@ fn launch(
         return Err(err);
     }
     let onboarding_complete = center_settings(&center).onboarding_complete;
-    let urls = startup_urls(layout, &cli.urls, open_settings, onboarding_complete, port);
+    let mut urls = startup_urls(layout, &cli.urls, open_settings, onboarding_complete, port);
+    for pin in crate::shield::permanent_pin_startup_urls(&center_settings(&center).permanent_pins) {
+        if !urls.iter().any(|url| url == &pin) {
+            urls.push(pin);
+        }
+    }
     let plan = match build_launch_plan(layout, &center_settings(&center), &urls, cli.private, port)
     {
         Ok(plan) => plan,
@@ -337,6 +342,21 @@ pub fn extension_dirs(layout: &Layout, settings: &Settings) -> Vec<String> {
             dirs.push(dir.display().to_string());
         }
     }
+    let shield = layout.extensions_root().join("privacy-shield");
+    if shield.join("manifest.json").is_file() {
+        dirs.push(shield.display().to_string());
+    }
+    let webstore = layout.extensions_root().join("chromium-web-store");
+    if webstore.join("manifest.json").is_file() {
+        dirs.push(webstore.display().to_string());
+    }
+    if let Ok(imported) = fs::read_dir(layout.extensions_root().join("imported")) {
+        for entry in imported.flatten() {
+            if entry.path().join("manifest.json").is_file() {
+                dirs.push(entry.path().display().to_string());
+            }
+        }
+    }
     dirs
 }
 
@@ -350,6 +370,7 @@ pub fn build_launch_plan(
     layout.ensure()?;
     themes::install_builtin_themes(&layout.themes_root())?;
     themes::write_switcher(&layout.themes_root().join("switcher"), port)?;
+    crate::shield::write_extension(&layout.extensions_root().join("privacy-shield"), port)?;
     let _ = fs::write(layout.root.join("doogle.ico"), crate::icon::build_ico());
     let chrome = engine::current_chrome(&layout.engine_root())
         .ok_or_else(|| "Ungoogled Chromium is not installed yet".to_string())?;
