@@ -39,7 +39,8 @@ pub fn help_text() -> &'static str {
        DooglePro.exe --version\n\
      \n\
      DuckDuckGo is the search engine until a Doogle SearXNG URL is saved.\n\
-     The launcher window has to stay open so search fallback and updates work.\n\
+     Double-clicking opens the browser with no console window. Starting Doogle Pro again opens another window.\n\
+     The background launcher exits when the browser exits. Notes are in launcher.log in the data directory.\n\
      Data lives in %APPDATA%\\DooglePro, or beside the exe when a portable file is present.\n\
      DOOGLE_PRO_HOME and --data-dir override that location.\n"
 }
@@ -150,5 +151,7 @@ mod tests {
         assert!(parse_args(&args(&["DooglePro.exe", "--nope"])).is_err());
         assert!(help_text().contains("DuckDuckGo"));
         assert!(help_text().contains("portable"));
+        assert!(!help_text().contains("stay open"));
+        assert!(help_text().contains("launcher.log"));
     }
 }

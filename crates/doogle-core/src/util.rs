@@ -1,8 +1,9 @@
 //! Small file helpers shared by the launcher.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -28,6 +29,21 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 pub fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
     let text = serde_json::to_string_pretty(value).map_err(|err| err.to_string())?;
     write_atomic(path, text.as_bytes())
+}
+
+pub fn append_log(path: &Path, message: &str) {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = fs::create_dir_all(parent);
+        }
+    }
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{secs} {message}");
+    }
 }
 
 fn tmp_sibling(path: &Path) -> PathBuf {
@@ -100,5 +116,16 @@ mod tests {
         assert_eq!(value["nested"]["c"], 3);
         assert_eq!(value["added"], true);
         assert!(!dir.join("prefs.json.tmp").exists());
+    }
+
+    #[test]
+    fn log_appends_a_line_without_printing() {
+        let dir = test_dir("log");
+        let path = dir.join("launcher.log");
+        append_log(&path, "browser started");
+        append_log(&path, "browser exited");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("browser started"));
+        assert!(text.contains("browser exited"));
     }
 }

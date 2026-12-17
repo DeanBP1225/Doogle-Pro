@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 
+use crate::process::hide_console_window;
 use crate::search::http_status_means_reachable;
 
 pub fn user_agent() -> String {
@@ -30,8 +31,10 @@ impl CurlFetcher {
         let curl = std::env::var_os("DOOGLE_PRO_CURL")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "curl.exe" } else { "curl" }));
-        let probe = Command::new(&curl)
-            .arg("--version")
+        let mut probe_cmd = Command::new(&curl);
+        probe_cmd.arg("--version");
+        hide_console_window(&mut probe_cmd);
+        let probe = probe_cmd
             .output()
             .map_err(|err| {
                 format!(
@@ -45,8 +48,10 @@ impl CurlFetcher {
     }
 
     fn output(&self, args: &[String]) -> Result<std::process::Output, String> {
-        Command::new(&self.curl)
-            .args(args)
+        let mut command = Command::new(&self.curl);
+        command.args(args);
+        hide_console_window(&mut command);
+        command
             .output()
             .map_err(|err| format!("could not run curl: {err}"))
     }

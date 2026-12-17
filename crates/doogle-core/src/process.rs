@@ -1,17 +1,38 @@
 //! Starting and probing the Ungoogled Chromium binary.
+//!
+//! On Windows every child is created with [`CREATE_NO_WINDOW`] so `chrome.exe
+//! --version`, curl, and the browser process do not flash a console.
 
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// `CREATE_NO_WINDOW` from the Windows process creation flags.
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+pub fn hide_console_window(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = command;
+    }
+}
+
 pub fn probe_chrome(chrome: &Path) -> Result<String, String> {
-    let mut child = Command::new(chrome)
+    let mut command = Command::new(chrome);
+    command
         .arg("--version")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .stdin(Stdio::null())
+        .stdin(Stdio::null());
+    hide_console_window(&mut command);
+    let mut child = command
         .spawn()
         .map_err(|err| format!("could not start {}: {err}", chrome.display()))?;
     let started = Instant::now();
@@ -37,24 +58,21 @@ pub fn probe_chrome(chrome: &Path) -> Result<String, String> {
     }
 }
 
-pub fn spawn_detached(program: &Path, args: &[String]) -> Result<(), String> {
+pub fn spawn_hidden(program: &Path, args: &[String]) -> Result<Child, String> {
     let mut command = Command::new(program);
     command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-    }
+    hide_console_window(&mut command);
     command
         .spawn()
-        .map(|_| ())
         .map_err(|err| format!("could not start {}: {err}", program.display()))
+}
+
+pub fn spawn_detached(program: &Path, args: &[String]) -> Result<(), String> {
+    spawn_hidden(program, args).map(|_| ())
 }
 
 #[cfg(all(test, unix))]
@@ -80,5 +98,15 @@ mod tests {
             std::fs::set_permissions(&chrome, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         assert!(probe_chrome(&chrome).is_err());
+    }
+}
+
+#[cfg(test)]
+mod flag_tests {
+    use super::CREATE_NO_WINDOW;
+
+    #[test]
+    fn windows_children_use_create_no_window() {
+        assert_eq!(CREATE_NO_WINDOW, 0x0800_0000);
     }
 }

@@ -16,10 +16,11 @@ use crate::search;
 use crate::settings::{sanitize_profile_name, Settings};
 use crate::themes;
 use crate::updates::{self, AppCheck, EngineCheck};
+use crate::util::append_log;
 use crate::{CHANNEL, VERSION};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -93,32 +94,34 @@ fn launch(
                 .into(),
         );
     }
-    themes::install_builtin_themes(&layout.themes_root())?;
+    let log_path = layout.log_path();
+    if let Err(err) = themes::install_builtin_themes(&layout.themes_root()) {
+        log_err(&log_path, &err);
+        return Err(err);
+    }
     let preferred = settings.loopback_port();
+    if control::health_is_doogle(preferred) {
+        return open_secondary(layout, cli, preferred);
+    }
     let listener = match control::bind_loopback(preferred) {
         Ok(listener) => listener,
         Err(_) => {
-            if control::health_is_doogle(preferred) {
+            if wait_until_healthy(preferred) {
                 return open_secondary(layout, cli, preferred);
             }
-            let listener = control::bind_loopback(0).map_err(|err| err.to_string())?;
+            let listener = control::bind_loopback(0).map_err(|err| {
+                log_err(&log_path, &err.to_string());
+                err.to_string()
+            })?;
             settings.local_port = listener.local_addr().map_err(|err| err.to_string())?.port();
             settings.save(&layout.settings_path())?;
             listener
         }
     };
     let port = listener.local_addr().map_err(|err| err.to_string())?.port();
-    println!("Checking the Ungoogled Chromium engine…");
-    let _engine = updates::prepare_engine(layout, fetcher.as_ref(), false, &|path| {
-        probe_chrome(path).map(|_| ())
-    })?;
-    let open_settings = cli.action == Action::Settings;
-    let urls = startup_urls(layout, &cli.urls, open_settings, port);
-    let plan = build_launch_plan(layout, &settings, &urls, cli.private, port)?;
-    process::spawn_detached(&plan.chrome, &plan.args)?;
-    let _ = fs::write(layout.welcomed_path(), b"1");
     write_runtime(layout, port)?;
-    write_apply_script_if_needed(layout, install_dir)?;
+    let open_settings = cli.action == Action::Settings;
+    let background_settings = settings.clone();
     let center = Arc::new(Mutex::new(ControlCenter {
         layout: layout.clone(),
         token: control::new_token(),
@@ -129,32 +132,112 @@ fn launch(
         brave_listed: None,
         last_report: None,
     }));
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let server_shutdown = shutdown.clone();
+    let server_center = Arc::clone(&center);
+    let server = thread::spawn(move || control::serve(listener, server_center, server_shutdown));
+    append_log(&log_path, &launcher_banner(port));
+
     let background_layout = layout.clone();
-    let background_settings = {
-        let guard = center.lock().unwrap_or_else(|err| err.into_inner());
-        guard.settings.clone()
-    };
+    let background_log = log_path.clone();
     thread::spawn(move || {
-        // The background check stages a newer engine. It does not restart Chromium.
         let fetcher = match CurlFetcher::detect() {
             Ok(fetcher) => fetcher,
             Err(err) => {
-                eprintln!("Doogle Pro update check skipped: {err}");
+                append_log(&background_log, &format!("update check skipped: {err}"));
                 return;
             }
         };
         let report = updates::check_for_updates(&background_layout, &background_settings, &fetcher);
-        println!("{}", updates::format_update_report(&report));
+        append_log(&background_log, &updates::format_update_report(&report));
     });
-    println!("{}", launcher_banner(port));
-    let shutdown = Arc::new(AtomicBool::new(false));
-    control::serve(listener, center, shutdown);
+
+    let engine_fetcher = match CurlFetcher::detect() {
+        Ok(fetcher) => fetcher,
+        Err(err) => {
+            shutdown.store(true, Ordering::Relaxed);
+            let _ = server.join();
+            let _ = fs::remove_file(layout.runtime_path());
+            log_err(&log_path, &err);
+            return Err(err);
+        }
+    };
+    let prepared = updates::prepare_engine(layout, &engine_fetcher, false, &|path| {
+        probe_chrome(path).map(|_| ())
+    });
+    if let Err(err) = prepared {
+        shutdown.store(true, Ordering::Relaxed);
+        let _ = server.join();
+        let _ = fs::remove_file(layout.runtime_path());
+        log_err(&log_path, &err);
+        return Err(err);
+    }
+    let urls = startup_urls(layout, &cli.urls, open_settings, port);
+    let plan = match build_launch_plan(layout, &center_settings(&center), &urls, cli.private, port)
+    {
+        Ok(plan) => plan,
+        Err(err) => {
+            shutdown.store(true, Ordering::Relaxed);
+            let _ = server.join();
+            let _ = fs::remove_file(layout.runtime_path());
+            log_err(&log_path, &err);
+            return Err(err);
+        }
+    };
+    let mut browser = match process::spawn_hidden(&plan.chrome, &plan.args) {
+        Ok(child) => child,
+        Err(err) => {
+            shutdown.store(true, Ordering::Relaxed);
+            let _ = server.join();
+            let _ = fs::remove_file(layout.runtime_path());
+            log_err(&log_path, &err);
+            return Err(err);
+        }
+    };
+    let _ = fs::write(layout.welcomed_path(), b"1");
+    write_apply_script_if_needed(layout, install_dir)?;
+    append_log(&log_path, "browser process started");
+    match browser.wait() {
+        Ok(status) => append_log(&log_path, &format!("browser process exited ({status})")),
+        Err(err) => append_log(&log_path, &format!("browser wait failed: {err}")),
+    }
+    shutdown.store(true, Ordering::Relaxed);
+    let _ = server.join();
+    let _ = fs::remove_file(layout.runtime_path());
     Ok(0)
 }
 
+fn center_settings(center: &Arc<Mutex<ControlCenter>>) -> Settings {
+    center
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .settings
+        .clone()
+}
+
+fn log_err(path: &Path, err: &str) {
+    append_log(path, &format!("Doogle Pro: {err}"));
+}
+
+fn wait_until_healthy(port: u16) -> bool {
+    for _ in 0..25 {
+        if control::health_is_doogle(port) {
+            return true;
+        }
+        thread::sleep(std::time::Duration::from_millis(40));
+    }
+    false
+}
+
 fn open_secondary(layout: &Layout, cli: &Cli, port: u16) -> Result<i32, String> {
-    let chrome = engine::current_chrome(&layout.engine_root())
-        .ok_or_else(|| "Doogle Pro is already running, but chrome.exe is missing".to_string())?;
+    let log_path = layout.log_path();
+    let Some(chrome) = engine::current_chrome(&layout.engine_root()) else {
+        append_log(
+            &log_path,
+            "Doogle Pro is already starting. The browser opens when the engine is ready.",
+        );
+        return Ok(0);
+    };
     let mut args = vec![format!(
         "--user-data-dir={}",
         layout.profile_root().display()
@@ -164,7 +247,7 @@ fn open_secondary(layout: &Layout, cli: &Cli, port: u16) -> Result<i32, String> 
     }
     args.extend(cli.urls.iter().cloned());
     process::spawn_detached(&chrome, &args)?;
-    println!("Doogle Pro is already running. Opened another window.");
+    append_log(&log_path, "opened another browser window");
     Ok(0)
 }
 

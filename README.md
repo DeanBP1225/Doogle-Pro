@@ -8,7 +8,7 @@ DuckDuckGo is the search engine on a fresh install, so the app works on any PC w
 
 Build the portable zip on a Windows machine (or let the Windows CI artifact do it), send `DooglePro-1.0.0-windows-x64.zip`, and have Dave unzip it anywhere. The zip contains a `portable` marker, so bookmarks, the Chromium profile, and the downloaded engine stay in a `data` folder next to `DooglePro.exe`. Nothing is written to a fixed home-LAN address, and nothing has to be installed.
 
-Dave double-clicks `DooglePro.exe`. The first launch downloads the latest Ungoogled Chromium Windows x64 zip from the official GitHub release, checks the SHA-256 published with that release, and only then opens the browser. The console window is the launcher. Leave it open. It is what makes address-bar search and update checks work. Closing it leaves Chromium open, but search will not resolve until Doogle Pro is started again.
+Dave double-clicks `DooglePro.exe`. No console window opens. The first launch downloads the latest Ungoogled Chromium Windows x64 zip from the official GitHub release, checks the SHA-256 published with that release, and then opens the browser. Search fallback and update checks run in the background and are written to `data\logs\launcher.log`. The launcher exits when the browser process exits. Starting `DooglePro.exe` again opens another browser window.
 
 Feedback is a zip from the control center, or:
 
@@ -156,7 +156,7 @@ The [Windows workflow](.github/workflows/windows.yml) runs the tests on Ubuntu a
 ## Limits
 
 - The first launch needs a network path to GitHub and about 200 MB for the engine zip.
-- Address-bar search needs the launcher process. Chromium itself can keep running after the launcher exits.
+- Address-bar search works while the browser is open. The launcher runs in the background with no console window and exits when the browser process exits. A second launch opens another window. Startup notes are in `logs\launcher.log`.
 - A theme, a download folder, hardware acceleration, and uBlock Origin apply when Chromium starts.
 - Ungoogled Chromium does not randomize fingerprints the way Brave Shields does. The defaults above are the portable switches and policies that do not require Google or Microsoft services.
 - Doogle Pro does not copy Brave's extension binaries and does not modify Brave.

@@ -613,7 +613,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
 
 pub fn launcher_banner(port: u16) -> String {
     format!(
-        "Doogle Pro {VERSION} ({CHANNEL})\nLauncher: http://127.0.0.1:{port}/\nLeave this window open. It serves DuckDuckGo and Doogle SearXNG fallback, and it checks for updates.\nClosing it leaves the browser windows up, but address-bar search needs Doogle Pro running."
+        "Doogle Pro {VERSION} ({CHANNEL}) is running in the background. Control center: http://127.0.0.1:{port}/. Search uses DuckDuckGo, or Doogle SearXNG while that address answers."
     )
 }
 
@@ -749,7 +749,8 @@ mod tests {
         assert!(html.contains("default-src 'none'"));
         assert!(html.contains("No Google services"));
         assert!(launcher_banner(47331).contains("DuckDuckGo"));
-        assert!(launcher_banner(47331).contains("Leave this window open"));
+        assert!(!launcher_banner(47331).contains("Leave this window open"));
+        assert!(launcher_banner(47331).contains("background"));
         assert!(host_is_loopback("127.0.0.1:47331"));
         assert!(!host_is_loopback("example.com"));
     }
