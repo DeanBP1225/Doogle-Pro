@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'self'">
+  <title>Doogle Pro</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --panel: #121a2b;
+      --line: #1e3a4c;
+      --text: #e7f6ff;
+      --muted: #93a4b8;
+      --accent: #22d3ee;
+      --good: #3dbe9a;
+      --warn: #fbbf24;
+      --bad: #fb7185;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(1000px 400px at 10% -10%, rgba(34, 211, 238, 0.14), transparent 50%),
+        var(--bg);
+      color: var(--text);
+      font: 15px/1.45 "Segoe UI", system-ui, sans-serif;
+    }
+    header, main { width: min(1080px, calc(100% - 32px)); margin: 0 auto; }
+    header { display: flex; gap: 16px; align-items: center; padding: 28px 0 12px; }
+    header svg { width: 42px; height: 42px; flex: none; }
+    h1 { font-size: 28px; margin: 0; letter-spacing: -0.03em; }
+    h2 { font-size: 16px; margin: 0 0 10px; }
+    .sub { color: var(--muted); margin: 2px 0 0; }
+    .pills { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+    .pill, button, .swatch {
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: #0e1726;
+      color: var(--text);
+    }
+    .pill { padding: 6px 10px; font: 12px/1 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+    main { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 14px; padding-bottom: 40px; }
+    section {
+      background: rgba(18, 26, 43, 0.92);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 16px;
+    }
+    label { display: block; margin: 10px 0 4px; color: var(--muted); font-size: 13px; }
+    input[type="text"], input[type="number"], textarea, select {
+      width: 100%;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: #0b1220;
+      color: var(--text);
+      padding: 9px 10px;
+      font: inherit;
+    }
+    textarea { min-height: 90px; resize: vertical; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+    button { padding: 8px 12px; cursor: pointer; border-radius: 10px; }
+    button.primary { background: var(--accent); color: #042026; border-color: transparent; font-weight: 650; }
+    button:disabled { opacity: 0.55; cursor: wait; }
+    .check { display: flex; gap: 8px; align-items: center; color: var(--text); margin-top: 8px; }
+    .themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .swatch {
+      text-align: left;
+      border-radius: 12px;
+      padding: 10px;
+      cursor: pointer;
+      width: 100%;
+    }
+    .swatch strong { display: block; }
+    .swatch span { color: var(--muted); font-size: 12px; }
+    .swatch.active { outline: 2px solid var(--accent); }
+    .bar { height: 8px; border-radius: 99px; margin-bottom: 8px; }
+    #message { min-height: 1.4em; color: var(--muted); }
+    #message.error { color: var(--bad); }
+    #message.ok { color: var(--good); }
+    ul { margin: 8px 0 0; padding-left: 18px; }
+    li { margin: 6px 0; }
+    .guide h3 { margin: 12px 0 4px; font-size: 14px; }
+    footer { color: var(--muted); font-size: 12px; padding: 0 0 28px; width: min(1080px, calc(100% - 32px)); margin: 0 auto; }
+    @media (max-width: 800px) {
+      main, .themes { grid-template-columns: 1fr; }
+      .pills { margin-left: 0; }
+      header { flex-wrap: wrap; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Doogle">
+      <rect width="32" height="32" rx="8" fill="#12352f"/>
+      <path d="M9 7.5h7.6a7.2 7.2 0 0 1 0 14.4H9V7.5z" fill="none" stroke="#e7f2ec" stroke-width="2.3"/>
+      <circle cx="15.2" cy="14.7" r="2" fill="#3dbe9a"/>
+    </svg>
+    <div>
+      <h1>Doogle Pro</h1>
+      <p class="sub">Control center · Ungoogled Chromium · beta</p>
+    </div>
+    <div class="pills">
+      <span class="pill" id="pill-app">Doogle Pro</span>
+      <span class="pill" id="pill-engine">Chromium</span>
+      <span class="pill" id="pill-search">Search</span>
+    </div>
+  </header>
+  <main>
+    <div>
+      <section>
+        <h2>Search</h2>
+        <p class="sub">DuckDuckGo works on every PC. A Doogle SearXNG URL is used only while it answers; otherwise search falls back automatically.</p>
+        <label for="searx">Doogle SearXNG URL</label>
+        <input id="searx" type="text" placeholder="https://search.example" autocomplete="off" spellcheck="false">
+        <div class="row">
+          <button class="primary" id="save-search" type="button">Save search</button>
+        </div>
+      </section>
+      <section style="margin-top:14px">
+        <h2>Theme</h2>
+        <div class="themes" id="themes"></div>
+        <p class="sub" id="theme-note">A theme applies the next time the browser process starts.</p>
+      </section>
+      <section style="margin-top:14px">
+        <h2>Downloads, profile, hardware</h2>
+        <label for="downloads">Download folder (empty uses this PC's Downloads folder)</label>
+        <input id="downloads" type="text" spellcheck="false">
+        <label class="check"><input id="ask" type="checkbox"> Ask where to save each file</label>
+        <label class="check"><input id="hw" type="checkbox"> Hardware acceleration</label>
+        <label class="check"><input id="bar" type="checkbox"> Bookmark bar</label>
+        <label for="profile">Chromium profile</label>
+        <input id="profile" type="text" spellcheck="false">
+        <label for="manifest">Doogle Pro beta manifest URL</label>
+        <input id="manifest" type="text" placeholder="https://example.com/doogle-pro-beta.json" spellcheck="false">
+        <div class="row">
+          <button class="primary" id="save-browser" type="button">Save browser settings</button>
+        </div>
+      </section>
+    </div>
+    <div>
+      <section>
+        <h2>Updates</h2>
+        <p id="update-summary" class="sub"></p>
+        <div class="row">
+          <button class="primary" id="check" type="button">Check for updates</button>
+        </div>
+      </section>
+      <section style="margin-top:14px">
+        <h2>Ad and tracker blocking</h2>
+        <p class="sub">uBlock Origin is downloaded from its GitHub release and checked with SHA-256. It loads unpacked on the next browser start.</p>
+        <label class="check"><input id="ublock" type="checkbox"> Enable uBlock Origin</label>
+        <div class="row">
+          <button class="primary" id="save-block" type="button">Install or update blocking</button>
+        </div>
+      </section>
+      <section style="margin-top:14px">
+        <h2>Brave import</h2>
+        <p class="sub">Read-only. Bookmarks keep their folders. Extensions are listed, not copied, and Brave's files are not modified.</p>
+        <div class="row">
+          <button id="brave" type="button">Import bookmarks and list extensions</button>
+        </div>
+        <ul id="exts"></ul>
+      </section>
+      <section style="margin-top:14px">
+        <h2>Beta feedback</h2>
+        <label for="note">What happened, or what should improve?</label>
+        <textarea id="note" placeholder="Dave, this is the note that goes in the zip."></textarea>
+        <div class="row">
+          <button class="primary" id="export" type="button">Export diagnostics zip</button>
+        </div>
+      </section>
+    </div>
+    <section class="guide" style="grid-column: 1 / -1">
+      <h2>Browser features and extensions</h2>
+      <div id="shortcuts"></div>
+      <div id="guide"></div>
+      <p id="message" role="status"></p>
+    </section>
+  </main>
+  <footer>No Google services and no Microsoft WebView2 are built into Doogle Pro. The engine is Ungoogled Chromium for Windows x64.</footer>
+  <script id="boot" type="application/json">{"token":"__DOOGLE_TOKEN__"}</script>
+  <script>
+    const token = JSON.parse(document.getElementById("boot").textContent).token;
+    const headers = { "Content-Type": "application/json", "X-Doogle-Token": token };
+    const message = document.getElementById("message");
+    function say(text, kind) {
+      message.textContent = text || "";
+      message.className = kind || "";
+    }
+    async function api(path, options) {
+      const response = await fetch(path, Object.assign({ headers: headers }, options || {}));
+      const data = await response.json();
+      if (!response.ok || data.ok === false) {
+        throw new Error(data.error || ("Request failed (" + response.status + ")"));
+      }
+      return data;
+    }
+    function fill(status) {
+      document.getElementById("pill-app").textContent = "Doogle Pro " + status.app.version + " " + status.app.channel;
+      const engine = status.engine.current ? status.engine.current : "not installed";
+      const pending = status.engine.pending ? " · staged " + status.engine.pending : "";
+      document.getElementById("pill-engine").textContent = engine + pending;
+      document.getElementById("pill-search").textContent = status.search.effective === "searxng" ? "Doogle SearXNG" : "DuckDuckGo";
+      document.getElementById("searx").value = status.search.searxng_url || "";
+      document.getElementById("downloads").value = status.downloads.configured || "";
+      document.getElementById("ask").checked = !!status.downloads.ask;
+      document.getElementById("hw").checked = !!status.hardware_acceleration;
+      document.getElementById("bar").checked = !!status.bookmark_bar;
+      document.getElementById("profile").value = status.profile || "Default";
+      document.getElementById("manifest").value = status.app_update_manifest_url || "";
+      document.getElementById("ublock").checked = !!status.ublock.enabled;
+      const themes = document.getElementById("themes");
+      themes.textContent = "";
+      (status.themes || []).forEach(function (theme) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "swatch" + (theme.id === status.theme ? " active" : "");
+        const bar = document.createElement("div");
+        bar.className = "bar";
+        bar.style.background = "linear-gradient(90deg, " + theme.frame + ", " + theme.accent + ")";
+        const name = document.createElement("strong");
+        name.textContent = theme.name;
+        const desc = document.createElement("span");
+        desc.textContent = theme.description;
+        button.appendChild(bar);
+        button.appendChild(name);
+        button.appendChild(desc);
+        button.addEventListener("click", function () {
+          api("/api/theme", { method: "POST", body: JSON.stringify({ id: theme.id }) })
+            .then(function () { say(theme.name + " will apply the next time Chromium starts.", "ok"); return refresh(); })
+            .catch(function (err) { say(err.message, "error"); });
+        });
+        themes.appendChild(button);
+      });
+      const shortcuts = document.getElementById("shortcuts");
+      shortcuts.textContent = "";
+      const list = document.createElement("ul");
+      (status.shortcuts || []).forEach(function (item) {
+        const li = document.createElement("li");
+        const keys = document.createElement("strong");
+        keys.textContent = item.keys + " — ";
+        li.appendChild(keys);
+        li.appendChild(document.createTextNode(item.action));
+        list.appendChild(li);
+      });
+      shortcuts.appendChild(list);
+      const guide = document.getElementById("guide");
+      guide.textContent = "";
+      (status.guide || []).forEach(function (step) {
+        const title = document.createElement("h3");
+        title.textContent = step.title;
+        const body = document.createElement("p");
+        body.className = "sub";
+        body.textContent = step.body;
+        guide.appendChild(title);
+        guide.appendChild(body);
+      });
+      const update = status.updates || {};
+      const engineState = update.engine ? update.engine.state : "unknown";
+      const appState = update.app ? update.app.state : "unknown";
+      document.getElementById("update-summary").textContent = "Engine: " + engineState + ". Doogle Pro update: " + appState + ".";
+    }
+    function refresh() {
+      return api("/api/status").then(fill);
+    }
+    function save(body) {
+      return api("/api/settings", { method: "POST", body: JSON.stringify(body) });
+    }
+    document.getElementById("save-search").addEventListener("click", function () {
+      save({ searxng_url: document.getElementById("searx").value })
+        .then(function () { say("Search settings saved. The next query uses the reachable engine.", "ok"); return refresh(); })
+        .catch(function (err) { say(err.message, "error"); });
+    });
+    document.getElementById("save-browser").addEventListener("click", function () {
+      save({
+        download_dir: document.getElementById("downloads").value,
+        ask_where_to_save: document.getElementById("ask").checked,
+        hardware_acceleration: document.getElementById("hw").checked,
+        show_bookmark_bar: document.getElementById("bar").checked,
+        profile_directory: document.getElementById("profile").value,
+        app_update_manifest_url: document.getElementById("manifest").value
+      }).then(function () { say("Saved. Profile, theme, downloads, and hardware acceleration apply on the next browser start.", "ok"); return refresh(); })
+        .catch(function (err) { say(err.message, "error"); });
+    });
+    document.getElementById("check").addEventListener("click", function () {
+      say("Checking GitHub for an Ungoogled Chromium Windows x64 build…");
+      api("/api/updates/check", { method: "POST", body: "{}" })
+        .then(function (data) { say(data.summary || "Update check finished.", "ok"); return refresh(); })
+        .catch(function (err) { say(err.message, "error"); });
+    });
+    document.getElementById("save-block").addEventListener("click", function () {
+      say("Working on uBlock Origin…");
+      api("/api/blocking", { method: "POST", body: JSON.stringify({ enabled: document.getElementById("ublock").checked }) })
+        .then(function (data) { say(data.message || "Blocking settings saved.", "ok"); return refresh(); })
+        .catch(function (err) { say(err.message, "error"); });
+    });
+    document.getElementById("brave").addEventListener("click", function () {
+      say("Reading the Brave profile…");
+      api("/api/brave/import", { method: "POST", body: "{}" })
+        .then(function (data) {
+          say(data.message || "Brave import finished.", "ok");
+          const list = document.getElementById("exts");
+          list.textContent = "";
+          (data.extensions || []).forEach(function (item) {
+            const li = document.createElement("li");
+            li.textContent = item.name + " " + item.version + (item.enabled ? "" : " (disabled in Brave)");
+            list.appendChild(li);
+          });
+        })
+        .catch(function (err) { say(err.message, "error"); });
+    });
+    document.getElementById("export").addEventListener("click", function () {
+      api("/api/diagnostics", { method: "POST", body: JSON.stringify({ note: document.getElementById("note").value }) })
+        .then(function (data) { say("Wrote " + data.file + ". Send that zip back with your notes.", "ok"); })
+        .catch(function (err) { say(err.message, "error"); });
+    });
+    refresh().catch(function (err) { say(err.message, "error"); });
+  </script>
+</body>
+</html>

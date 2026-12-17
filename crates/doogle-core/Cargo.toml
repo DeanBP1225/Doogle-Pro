@@ -1,0 +1,17 @@
+[package]
+name = "doogle-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Launcher, updater, and privacy core for Doogle Pro"
+
+[dependencies]
+dirs = "5.0"
+getrandom = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+url = "2"
+zip = { version = "0.6.6", default-features = false, features = ["deflate"] }

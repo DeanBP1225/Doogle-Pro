@@ -1,0 +1,294 @@
+//! Hardened Ungoogled Chromium flags, preferences, and enterprise policies.
+//!
+//! Policies are also written as JSON for `scripts/install-policies.ps1`, which
+//! copies the flat values into HKCU\Software\Policies\Chromium. Preferences are
+//! what the portable profile actually enforces when registry policy is absent.
+//! No Google host, Microsoft host, or WebView2 switch is included.
+
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use crate::search::local_search_template;
+use crate::util::merge_json_file;
+
+pub fn hardened_switches(hardware_acceleration: bool) -> Vec<String> {
+    let mut switches = vec![
+        "--no-first-run".to_string(),
+        "--no-default-browser-check".to_string(),
+        "--disable-sync".to_string(),
+        "--disable-background-networking".to_string(),
+        "--disable-domain-reliability".to_string(),
+        "--disable-client-side-phishing-detection".to_string(),
+        "--disable-component-update".to_string(),
+        "--disable-breakpad".to_string(),
+        "--disable-crash-reporter".to_string(),
+        "--disable-default-apps".to_string(),
+        "--no-pings".to_string(),
+        "--no-service-autorun".to_string(),
+        "--disable-search-engine-collection".to_string(),
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp".to_string(),
+        "--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,InterestFeedContentSuggestions,AutofillServerCommunication,CertificateTransparencyComponentUpdater,SafeBrowsing,SafeBrowsingEnhancedProtection,PrivacySandboxAdsAPIs,IdleDetection".to_string(),
+        "--enable-features=HttpsFirstBalancedMode,GlobalPrivacyControl".to_string(),
+        "--start-maximized".to_string(),
+    ];
+    if !hardware_acceleration {
+        switches.push("--disable-gpu".to_string());
+    }
+    switches
+}
+
+pub struct LaunchInput<'a> {
+    pub user_data_dir: &'a Path,
+    pub profile_directory: &'a str,
+    pub search_port: u16,
+    pub download_dir: &'a Path,
+    pub ask_where_to_save: bool,
+    pub hardware_acceleration: bool,
+    pub show_bookmark_bar: bool,
+    pub restore_on_startup: bool,
+    pub extensions: &'a [String],
+    pub urls: &'a [String],
+    pub incognito: bool,
+}
+
+pub fn chromium_args(input: &LaunchInput<'_>) -> Vec<String> {
+    let mut args = Vec::new();
+    args.push(format!("--user-data-dir={}", input.user_data_dir.display()));
+    args.push(format!("--profile-directory={}", input.profile_directory));
+    args.extend(hardened_switches(input.hardware_acceleration));
+    if !input.extensions.is_empty() {
+        args.push(format!("--load-extension={}", input.extensions.join(",")));
+    }
+    if input.incognito {
+        args.push("--incognito".to_string());
+    }
+    args.extend(input.urls.iter().cloned());
+    args
+}
+
+pub fn managed_policy(input: &LaunchInput<'_>) -> Value {
+    json!({
+        "HttpsOnlyMode": "force_balanced_enabled",
+        "SearchSuggestEnabled": false,
+        "SyncDisabled": true,
+        "MetricsReportingEnabled": false,
+        "SafeBrowsingEnabled": false,
+        "SafeBrowsingExtendedReportingEnabled": false,
+        "CloudReportingEnabled": false,
+        "BrowserSignin": 0,
+        "DefaultBrowserSettingEnabled": false,
+        "BookmarkBarEnabled": input.show_bookmark_bar,
+        "HardwareAccelerationModeEnabled": input.hardware_acceleration,
+        "DeveloperToolsAvailability": 1,
+        "DefaultSearchProviderEnabled": true,
+        "DefaultSearchProviderName": "Doogle Search",
+        "DefaultSearchProviderKeyword": "doogle",
+        "DefaultSearchProviderSearchURL": local_search_template(input.search_port),
+        "DefaultSearchProviderSuggestURL": "",
+        "PromptForDownloadLocation": input.ask_where_to_save,
+        "DownloadDirectory": input.download_dir.display().to_string(),
+        "BlockThirdPartyCookies": true,
+        "NetworkPredictionOptions": 2,
+        "DnsOverHttpsMode": "off",
+        "EnableDoNotTrack": true,
+        "AutofillAddressEnabled": false,
+        "AutofillCreditCardEnabled": false,
+        "PasswordManagerEnabled": false,
+        "TranslateEnabled": false,
+        "BackgroundModeEnabled": false,
+        "PrivacySandboxPromptEnabled": false,
+        "PrivacySandboxAdTopicsEnabled": false,
+        "PrivacySandboxSiteEnabledAdsEnabled": false,
+        "PrivacySandboxAdMeasurementEnabled": false
+    })
+}
+
+pub fn preference_overlay(input: &LaunchInput<'_>) -> Value {
+    let startup = if input.restore_on_startup { 1 } else { 5 };
+    json!({
+        "enable_do_not_track": true,
+        "https_only_mode_enabled": true,
+        "credentials_enable_service": false,
+        "safebrowsing": {"enabled": false, "enhanced": false},
+        "search": {"suggest_enabled": false},
+        "signin": {"allowed": false, "allowed_on_next_startup": false},
+        "autofill": {"enabled": false, "profile_enabled": false, "credit_card_enabled": false},
+        "translate": {"enabled": false},
+        "dns_over_https": {"mode": "off"},
+        "webrtc": {"ip_handling_policy": "disable_non_proxied_udp"},
+        "net": {"network_prediction_options": 2},
+        "profile": {
+            "cookie_controls_mode": 1,
+            "block_third_party_cookies": true,
+            "name": input.profile_directory
+        },
+        "privacy_sandbox": {"apis_enabled": false, "apis_enabled_v2": false},
+        "bookmark_bar": {"show_on_all_tabs": input.show_bookmark_bar},
+        "download": {
+            "default_directory": input.download_dir.display().to_string(),
+            "directory_upgrade": true,
+            "prompt_for_download": input.ask_where_to_save
+        },
+        "session": {"restore_on_startup": startup},
+        "homepage": format!("http://127.0.0.1:{}/", input.search_port),
+        "homepage_is_newtabpage": false,
+        "default_search_provider_data": {
+            "template_url_data": {
+                "short_name": "Doogle Search",
+                "keyword": "doogle",
+                "url": local_search_template(input.search_port),
+                "suggestions_url": "",
+                "favicon_url": "",
+                "safe_for_autoreplace": false,
+                "is_active": 1
+            }
+        }
+    })
+}
+
+pub fn local_state_overlay(hardware_acceleration: bool) -> Value {
+    json!({
+        "hardware_acceleration_mode_enabled": hardware_acceleration
+    })
+}
+
+pub fn apply_profile_files(
+    profile_dir: &Path,
+    local_state: &Path,
+    policy_path: &Path,
+    input: &LaunchInput<'_>,
+) -> Result<(), String> {
+    if let Some(parent) = profile_dir.parent() {
+        std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    }
+    std::fs::create_dir_all(profile_dir).map_err(|err| err.to_string())?;
+    merge_json_file(&profile_dir.join("Preferences"), &preference_overlay(input))?;
+    merge_json_file(
+        local_state,
+        &local_state_overlay(input.hardware_acceleration),
+    )?;
+    crate::util::write_json(policy_path, &managed_policy(input))
+}
+
+pub fn policy_values_are_flat(policy: &Value) -> bool {
+    let Some(object) = policy.as_object() else {
+        return false;
+    };
+    object.values().all(|value| {
+        value.is_string() || value.is_boolean() || value.is_number() || value.is_null()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(dir: &Path) -> LaunchInput<'_> {
+        LaunchInput {
+            user_data_dir: dir,
+            profile_directory: "Default",
+            search_port: 47331,
+            download_dir: dir,
+            ask_where_to_save: false,
+            hardware_acceleration: true,
+            show_bookmark_bar: true,
+            restore_on_startup: true,
+            extensions: &[],
+            urls: &[],
+            incognito: false,
+        }
+    }
+
+    #[test]
+    fn flags_policies_and_prefs_are_hardened_and_vendor_free() {
+        let switches = hardened_switches(true);
+        let joined = switches.join(" ");
+        let lower = joined.to_ascii_lowercase();
+        assert!(joined.contains("--disable-sync"));
+        assert!(joined.contains("--disable-background-networking"));
+        assert!(joined.contains("HttpsFirstBalancedMode"));
+        assert!(joined.contains("GlobalPrivacyControl"));
+        assert!(joined.contains("disable_non_proxied_udp"));
+        assert!(!joined.contains("--disable-gpu"));
+        assert!(!joined.contains("--disable-dev-tools"));
+        assert!(!lower.contains("google.com"));
+        assert!(!lower.contains("googleapis"));
+        assert!(!lower.contains("microsoft.com"));
+        assert!(!lower.contains("webview"));
+        assert!(!lower.contains("edge"));
+        assert!(hardened_switches(false)
+            .iter()
+            .any(|flag| flag == "--disable-gpu"));
+
+        let dir = crate::util::test_dir("privacy");
+        let launch = input(&dir);
+        let policy = managed_policy(&launch);
+        let prefs = preference_overlay(&launch);
+        let blob = format!("{policy}{prefs}");
+        let blob_lower = blob.to_ascii_lowercase();
+        assert!(!blob_lower.contains("google.com"));
+        assert!(!blob_lower.contains("microsoft.com"));
+        assert!(!blob_lower.contains("webview"));
+        assert_eq!(policy["HttpsOnlyMode"], "force_balanced_enabled");
+        assert_eq!(policy["SyncDisabled"], true);
+        assert_eq!(policy["EnableDoNotTrack"], true);
+        assert_eq!(policy["BlockThirdPartyCookies"], true);
+        assert_eq!(policy["DeveloperToolsAvailability"], 1);
+        assert_eq!(policy["HardwareAccelerationModeEnabled"], true);
+        assert_eq!(policy["BookmarkBarEnabled"], true);
+        assert_eq!(policy["SafeBrowsingEnabled"], false);
+        assert_eq!(policy["SearchSuggestEnabled"], false);
+        assert!(policy["DefaultSearchProviderSearchURL"]
+            .as_str()
+            .unwrap()
+            .starts_with("http://127.0.0.1:47331/search?q="));
+        assert!(policy_values_are_flat(&policy));
+        assert_eq!(prefs["enable_do_not_track"], true);
+        assert_eq!(prefs["https_only_mode_enabled"], true);
+        assert_eq!(prefs["bookmark_bar"]["show_on_all_tabs"], true);
+        assert_eq!(prefs["download"]["prompt_for_download"], false);
+        assert_eq!(prefs["profile"]["block_third_party_cookies"], true);
+        assert_eq!(
+            local_state_overlay(true)["hardware_acceleration_mode_enabled"],
+            true
+        );
+
+        let args = chromium_args(&launch);
+        assert!(args.iter().any(|arg| arg.starts_with("--user-data-dir=")));
+        assert!(!args.iter().any(|arg| arg.contains("WebView2")));
+    }
+
+    #[test]
+    fn profile_files_merge_without_dropping_existing_keys() {
+        let dir = crate::util::test_dir("privacy-merge");
+        let profile = dir.join("Default");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(
+            profile.join("Preferences"),
+            r#"{"extensions":{"settings":{"abc":{"state":1}}},"homepage":"https://old.example"}"#,
+        )
+        .unwrap();
+        let launch = input(&dir);
+        apply_profile_files(
+            &profile,
+            &dir.join("Local State"),
+            &dir.join("policy.json"),
+            &launch,
+        )
+        .unwrap();
+        let prefs: Value =
+            serde_json::from_str(&std::fs::read_to_string(profile.join("Preferences")).unwrap())
+                .unwrap();
+        assert_eq!(prefs["extensions"]["settings"]["abc"]["state"], 1);
+        assert_eq!(prefs["https_only_mode_enabled"], true);
+        assert!(dir.join("policy.json").is_file());
+        assert_eq!(
+            serde_json::from_str::<Value>(
+                &std::fs::read_to_string(dir.join("Local State")).unwrap()
+            )
+            .unwrap()["hardware_acceleration_mode_enabled"],
+            true
+        );
+    }
+}

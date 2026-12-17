@@ -1,0 +1,182 @@
+//! Doogle Pro settings. The public search default is DuckDuckGo.
+//! A personal SearXNG URL is empty until someone sets one.
+
+use std::fs;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::util::write_json;
+
+pub const DEFAULT_LOCAL_PORT: u16 = 47331;
+pub const DEFAULT_THEME: &str = "bob-hud-dark";
+pub const DEFAULT_PROFILE: &str = "Default";
+pub const DEFAULT_CHANNEL: &str = "beta";
+
+fn default_schema() -> u32 {
+    1
+}
+fn default_theme() -> String {
+    DEFAULT_THEME.to_string()
+}
+fn default_profile() -> String {
+    DEFAULT_PROFILE.to_string()
+}
+fn default_channel() -> String {
+    DEFAULT_CHANNEL.to_string()
+}
+fn default_true() -> bool {
+    true
+}
+fn default_port() -> u16 {
+    DEFAULT_LOCAL_PORT
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Settings {
+    #[serde(default = "default_schema")]
+    pub schema: u32,
+    /// Personal Doogle SearXNG base URL. Empty on a fresh install.
+    #[serde(default)]
+    pub searxng_url: String,
+    /// Empty means "this PC's Downloads folder", resolved at launch.
+    #[serde(default)]
+    pub download_dir: String,
+    #[serde(default)]
+    pub ask_where_to_save: bool,
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    #[serde(default = "default_true")]
+    pub ublock_enabled: bool,
+    #[serde(default = "default_profile")]
+    pub profile_directory: String,
+    #[serde(default = "default_true")]
+    pub hardware_acceleration: bool,
+    #[serde(default = "default_true")]
+    pub show_bookmark_bar: bool,
+    /// Beta manifest URL for Doogle Pro itself. Empty until Dean publishes one.
+    #[serde(default)]
+    pub app_update_manifest_url: String,
+    #[serde(default = "default_channel")]
+    pub update_channel: String,
+    #[serde(default = "default_true")]
+    pub restore_on_startup: bool,
+    #[serde(default = "default_port")]
+    pub local_port: u16,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            schema: 1,
+            searxng_url: String::new(),
+            download_dir: String::new(),
+            ask_where_to_save: false,
+            theme: default_theme(),
+            ublock_enabled: true,
+            profile_directory: default_profile(),
+            hardware_acceleration: true,
+            show_bookmark_bar: true,
+            app_update_manifest_url: String::new(),
+            update_channel: default_channel(),
+            restore_on_startup: true,
+            local_port: DEFAULT_LOCAL_PORT,
+        }
+    }
+}
+
+impl Settings {
+    pub fn load(path: &Path) -> Result<Self, String> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let text = fs::read_to_string(path).map_err(|err| err.to_string())?;
+        if text.trim().is_empty() {
+            return Ok(Self::default());
+        }
+        let value: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|err| format!("settings file is not valid JSON: {err}"))?;
+        if !value.is_object() {
+            return Err("settings file must be a JSON object".into());
+        }
+        serde_json::from_value(value).map_err(|err| format!("settings file is not valid: {err}"))
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        write_json(path, self)
+    }
+
+    pub fn loopback_port(&self) -> u16 {
+        if self.local_port == 0 {
+            DEFAULT_LOCAL_PORT
+        } else {
+            self.local_port
+        }
+    }
+}
+
+pub fn sanitize_profile_name(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 64 {
+        return Err("profile name must be 1 to 64 characters".into());
+    }
+    if name.contains('/') || name.contains('\\') || name.contains("..") {
+        return Err("profile name cannot contain a path".into());
+    }
+    if !name
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || ch == ' ' || ch == '-' || ch == '_')
+    {
+        return Err(
+            "profile name can use letters, numbers, spaces, hyphens, and underscores".into(),
+        );
+    }
+    Ok(name.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fresh_settings_are_ready_for_any_pc() {
+        let settings = Settings::default();
+        assert!(settings.searxng_url.is_empty());
+        assert!(settings.download_dir.is_empty());
+        assert!(settings.app_update_manifest_url.is_empty());
+        assert_eq!(settings.theme, "bob-hud-dark");
+        assert!(settings.ublock_enabled);
+        assert!(settings.hardware_acceleration);
+        assert!(settings.show_bookmark_bar);
+        assert_eq!(settings.update_channel, "beta");
+        assert_eq!(settings.loopback_port(), DEFAULT_LOCAL_PORT);
+        assert!(!format!("{settings:?}").contains("192.168."));
+    }
+
+    #[test]
+    fn roundtrip_keeps_unknown_future_fields_out_and_loads_partial_files() {
+        let dir = crate::util::test_dir("settings");
+        let path = dir.join("settings.json");
+        assert!(Settings::load(&path).unwrap().searxng_url.is_empty());
+        fs::write(
+            &path,
+            r#"{"searxng_url":"https://search.example","extra":true}"#,
+        )
+        .unwrap();
+        let loaded = Settings::load(&path).unwrap();
+        assert_eq!(loaded.searxng_url, "https://search.example");
+        assert!(loaded.hardware_acceleration);
+        loaded.save(&path).unwrap();
+        let again = Settings::load(&path).unwrap();
+        assert_eq!(again.searxng_url, "https://search.example");
+        assert_eq!(again.schema, 1);
+    }
+
+    #[test]
+    fn profile_names_reject_paths() {
+        assert!(sanitize_profile_name("Default").is_ok());
+        assert!(sanitize_profile_name("Profile 2").is_ok());
+        assert!(sanitize_profile_name("..\\Windows").is_err());
+        assert!(sanitize_profile_name("a/b").is_err());
+    }
+}

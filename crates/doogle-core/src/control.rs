@@ -1,0 +1,787 @@
+//! Local control center. It binds to 127.0.0.1 only and answers the Chromium
+//! address bar through `/search`, which picks SearXNG or DuckDuckGo per query.
+
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
+
+use serde_json::{json, Value};
+
+use crate::blocking::{install_ublock, installed_ublock_dir};
+use crate::brave::{self, BraveImportReport};
+use crate::checksum::hex_encode;
+use crate::diagnostics::{self, DiagnosticInput};
+use crate::engine;
+use crate::fetch::Fetcher;
+use crate::guide::{extension_guide, shortcuts};
+use crate::paths::{resolve_download_dir, Layout};
+use crate::search::{self, ProbeCache, SearchChoice};
+use crate::settings::{sanitize_profile_name, Settings};
+use crate::themes::{self, builtin_themes};
+use crate::updates::{self, UpdateReport};
+use crate::{CHANNEL, VERSION};
+
+const PAGE: &str = include_str!("../assets/control.html");
+
+pub struct ControlCenter {
+    pub layout: Layout,
+    pub token: String,
+    pub settings: Settings,
+    pub fetcher: Box<dyn Fetcher>,
+    pub probe_cache: Option<ProbeCache>,
+    pub brave_root: Option<PathBuf>,
+    pub brave_listed: Option<usize>,
+    pub last_report: Option<UpdateReport>,
+}
+
+pub struct Request {
+    pub method: String,
+    pub path: String,
+    pub query: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+pub struct Response {
+    pub status: u16,
+    pub content_type: &'static str,
+    pub body: Vec<u8>,
+    pub extra: Vec<(String, String)>,
+}
+
+impl Response {
+    fn json(status: u16, value: Value) -> Self {
+        Self {
+            status,
+            content_type: "application/json; charset=utf-8",
+            body: serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
+            extra: Vec::new(),
+        }
+    }
+
+    fn html(body: String) -> Self {
+        Self {
+            status: 200,
+            content_type: "text/html; charset=utf-8",
+            body: body.into_bytes(),
+            extra: Vec::new(),
+        }
+    }
+
+    fn redirect(location: &str) -> Self {
+        Self {
+            status: 302,
+            content_type: "text/plain; charset=utf-8",
+            body: b"redirect".to_vec(),
+            extra: vec![("Location".into(), location.into())],
+        }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let reason = match self.status {
+            200 => "OK",
+            302 => "Found",
+            400 => "Bad Request",
+            403 => "Forbidden",
+            404 => "Not Found",
+            _ => "Error",
+        };
+        let mut head = format!(
+            "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n",
+            self.status,
+            self.content_type,
+            self.body.len()
+        );
+        for (name, value) in &self.extra {
+            head.push_str(name);
+            head.push_str(": ");
+            head.push_str(value);
+            head.push_str("\r\n");
+        }
+        head.push_str("\r\n");
+        let mut bytes = head.into_bytes();
+        bytes.extend_from_slice(&self.body);
+        bytes
+    }
+}
+
+pub fn new_token() -> String {
+    let mut bytes = [0u8; 16];
+    if getrandom::getrandom(&mut bytes).is_err() {
+        bytes.copy_from_slice(b"doogle-pro-token!");
+    }
+    hex_encode(&bytes)
+}
+
+pub fn host_is_loopback(host: &str) -> bool {
+    let host = host.trim();
+    if host.is_empty() {
+        return false;
+    }
+    let name = host.rsplit_once(':').map(|(name, _)| name).unwrap_or(host);
+    let name = name.trim_start_matches('[').trim_end_matches(']');
+    name.eq_ignore_ascii_case("localhost") || name == "127.0.0.1"
+}
+
+pub fn parse_request(buffer: &[u8]) -> Result<Request, String> {
+    let header_end = find_subsequence(buffer, b"\r\n\r\n")
+        .ok_or_else(|| "incomplete HTTP request".to_string())?;
+    let head = std::str::from_utf8(&buffer[..header_end])
+        .map_err(|_| "request headers are not UTF-8".to_string())?;
+    let mut lines = head.split("\r\n");
+    let request_line = lines.next().unwrap_or("");
+    let mut parts = request_line.split(' ');
+    let method = parts.next().unwrap_or("").to_string();
+    let target = parts.next().unwrap_or("/");
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    if method.is_empty() || !path.starts_with('/') {
+        return Err("malformed request line".into());
+    }
+    let mut headers = Vec::new();
+    for line in lines {
+        if let Some((name, value)) = line.split_once(':') {
+            headers.push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
+        }
+    }
+    let length = header_value(&headers, "content-length")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    if length > 1_000_000 {
+        return Err("request body is too large".into());
+    }
+    let body_start = header_end + 4;
+    if buffer.len() < body_start + length {
+        return Err("incomplete HTTP body".into());
+    }
+    Ok(Request {
+        method,
+        path: path.to_string(),
+        query: query.to_string(),
+        headers,
+        body: buffer[body_start..body_start + length].to_vec(),
+    })
+}
+
+fn header_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
+}
+
+fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+impl ControlCenter {
+    pub fn handle(&mut self, request: &Request, host_ok: bool) -> Response {
+        if request.path == "/api/health" && request.method == "GET" {
+            return Response::json(
+                200,
+                json!({"ok": true, "name": "doogle-pro", "version": VERSION}),
+            );
+        }
+        if !host_ok {
+            return Response::json(
+                403,
+                json!({"ok": false, "error": "Doogle Pro only answers on localhost"}),
+            );
+        }
+        if request.path == "/search" && request.method == "GET" {
+            let query = query_param(&request.query, "q").unwrap_or_default();
+            let query = query.chars().take(2000).collect::<String>();
+            let location = self.search_location(&query);
+            return Response::redirect(&location);
+        }
+        if request.path == "/" && request.method == "GET" {
+            return Response::html(PAGE.replace("__DOOGLE_TOKEN__", &self.token));
+        }
+        if !request.path.starts_with("/api/") {
+            return Response::json(404, json!({"ok": false, "error": "not found"}));
+        }
+        if header_value(&request.headers, "x-doogle-token") != Some(self.token.as_str()) {
+            return Response::json(403, json!({"ok": false, "error": "missing control token"}));
+        }
+        match (request.method.as_str(), request.path.as_str()) {
+            ("GET", "/api/status") => Response::json(200, self.status_value()),
+            ("POST", "/api/settings") => self.post_settings(request),
+            ("POST", "/api/theme") => self.post_theme(request),
+            ("POST", "/api/updates/check") => self.post_updates(),
+            ("POST", "/api/blocking") => self.post_blocking(request),
+            ("POST", "/api/brave/import") => self.post_brave(request),
+            ("POST", "/api/diagnostics") => self.post_diagnostics(request),
+            _ => Response::json(404, json!({"ok": false, "error": "not found"})),
+        }
+    }
+
+    fn search_location(&mut self, query: &str) -> String {
+        let configured = search::normalize_searxng(&self.settings.searxng_url);
+        let reachable = match &configured {
+            Some(url) => self.cached_probe(url),
+            None => false,
+        };
+        let choice = search::choose_search(configured.as_deref(), reachable);
+        search::search_url(choice, configured.as_deref(), query)
+    }
+
+    fn cached_probe(&mut self, url: &str) -> bool {
+        if let Some(cache) = &self.probe_cache {
+            if cache.url == url && cache.checked.elapsed() < Duration::from_secs(30) {
+                return cache.reachable;
+            }
+        }
+        let reachable = self.fetcher.probe_http(url);
+        self.probe_cache = Some(ProbeCache {
+            url: url.to_string(),
+            reachable,
+            checked: Instant::now(),
+        });
+        reachable
+    }
+
+    fn status_value(&mut self) -> Value {
+        let state = engine::load_state(&self.layout.engine_root()).unwrap_or_default();
+        let configured = search::normalize_searxng(&self.settings.searxng_url);
+        let reachable = configured.as_ref().map(|url| self.cached_probe(url));
+        let choice = search::choose_search(configured.as_deref(), reachable.unwrap_or(false));
+        let download = resolve_download_dir(
+            &self.settings.download_dir,
+            dirs::download_dir(),
+            &self.layout.root,
+        );
+        json!({
+            "ok": true,
+            "app": {"version": VERSION, "channel": CHANNEL},
+            "engine": {
+                "current": state.current_version,
+                "pending": state.pending.as_ref().map(|pending| pending.version.clone()),
+                "previous": state.previous_version,
+                "last_failure": state.last_failure,
+                "last_good": state.last_good_version
+            },
+            "search": {
+                "searxng_url": self.settings.searxng_url,
+                "effective": match choice { SearchChoice::Searxng => "searxng", SearchChoice::DuckDuckGo => "duckduckgo" },
+                "reachable": reachable,
+                "public_default": "https://duckduckgo.com/?q={searchTerms}"
+            },
+            "theme": self.settings.theme,
+            "themes": builtin_themes().iter().map(|theme| json!({
+                "id": theme.id,
+                "name": theme.name,
+                "description": theme.description,
+                "frame": themes::rgb_hex(theme.colors.frame),
+                "accent": themes::rgb_hex(theme.colors.button_background),
+                "text": themes::rgb_hex(theme.colors.tab_text)
+            })).collect::<Vec<_>>(),
+            "downloads": {
+                "configured": self.settings.download_dir,
+                "effective": download.display().to_string(),
+                "ask": self.settings.ask_where_to_save
+            },
+            "ublock": {
+                "enabled": self.settings.ublock_enabled,
+                "installed": installed_ublock_dir(&self.layout.extensions_root()).is_some()
+            },
+            "hardware_acceleration": self.settings.hardware_acceleration,
+            "bookmark_bar": self.settings.show_bookmark_bar,
+            "profile": self.settings.profile_directory,
+            "local_port": self.settings.loopback_port(),
+            "app_update_manifest_url": self.settings.app_update_manifest_url,
+            "updates": self.last_report.as_ref().map(updates::update_report_json).unwrap_or_else(|| json!({
+                "engine": {"state": if state.current_version.is_some() {"installed"} else {"missing"}},
+                "app": {"state": if self.settings.app_update_manifest_url.trim().is_empty() {"not_configured"} else {"unknown"}}
+            })),
+            "guide": extension_guide().iter().map(|step| json!({"title": step.title, "body": step.body})).collect::<Vec<_>>(),
+            "shortcuts": shortcuts().iter().map(|item| json!({"keys": item.keys, "action": item.action})).collect::<Vec<_>>()
+        })
+    }
+
+    fn post_settings(&mut self, request: &Request) -> Response {
+        let body = match json_body(request) {
+            Ok(body) => body,
+            Err(err) => return Response::json(400, json!({"ok": false, "error": err})),
+        };
+        if let Some(url) = body.get("searxng_url").and_then(Value::as_str) {
+            if !url.trim().is_empty() && search::normalize_searxng(url).is_none() {
+                return Response::json(
+                    400,
+                    json!({"ok": false, "error": "SearXNG URL must be an http or https URL"}),
+                );
+            }
+            self.settings.searxng_url = url.trim().to_string();
+            self.probe_cache = None;
+        }
+        if let Some(dir) = body.get("download_dir").and_then(Value::as_str) {
+            self.settings.download_dir = dir.trim().to_string();
+        }
+        if let Some(value) = body.get("ask_where_to_save").and_then(Value::as_bool) {
+            self.settings.ask_where_to_save = value;
+        }
+        if let Some(value) = body.get("hardware_acceleration").and_then(Value::as_bool) {
+            self.settings.hardware_acceleration = value;
+        }
+        if let Some(value) = body.get("show_bookmark_bar").and_then(Value::as_bool) {
+            self.settings.show_bookmark_bar = value;
+        }
+        if let Some(profile) = body.get("profile_directory").and_then(Value::as_str) {
+            match sanitize_profile_name(profile) {
+                Ok(name) => self.settings.profile_directory = name,
+                Err(err) => return Response::json(400, json!({"ok": false, "error": err})),
+            }
+        }
+        if let Some(url) = body.get("app_update_manifest_url").and_then(Value::as_str) {
+            let url = url.trim();
+            if !url.is_empty() && search::normalize_searxng(url).is_none() {
+                return Response::json(
+                    400,
+                    json!({"ok": false, "error": "manifest URL must be an http or https URL"}),
+                );
+            }
+            self.settings.app_update_manifest_url = url.to_string();
+        }
+        if let Err(err) = self.settings.save(&self.layout.settings_path()) {
+            return Response::json(500, json!({"ok": false, "error": err}));
+        }
+        Response::json(200, json!({"ok": true, "restart_required": true}))
+    }
+
+    fn post_theme(&mut self, request: &Request) -> Response {
+        let body = match json_body(request) {
+            Ok(body) => body,
+            Err(err) => return Response::json(400, json!({"ok": false, "error": err})),
+        };
+        let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+        if themes::parse_theme_id(id).is_none() {
+            return Response::json(400, json!({"ok": false, "error": "unknown theme"}));
+        }
+        self.settings.theme = id.to_string();
+        if let Err(err) = themes::install_builtin_themes(&self.layout.themes_root()) {
+            return Response::json(500, json!({"ok": false, "error": err}));
+        }
+        if let Err(err) = self.settings.save(&self.layout.settings_path()) {
+            return Response::json(500, json!({"ok": false, "error": err}));
+        }
+        Response::json(
+            200,
+            json!({"ok": true, "theme": id, "restart_required": true}),
+        )
+    }
+
+    fn post_updates(&mut self) -> Response {
+        let report =
+            updates::check_for_updates(&self.layout, &self.settings, self.fetcher.as_ref());
+        let summary = updates::format_update_report(&report);
+        self.last_report = Some(report);
+        Response::json(200, json!({"ok": true, "summary": summary}))
+    }
+
+    fn post_blocking(&mut self, request: &Request) -> Response {
+        let body = match json_body(request) {
+            Ok(body) => body,
+            Err(err) => return Response::json(400, json!({"ok": false, "error": err})),
+        };
+        let enabled = body.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+        self.settings.ublock_enabled = enabled;
+        if let Err(err) = self.settings.save(&self.layout.settings_path()) {
+            return Response::json(500, json!({"ok": false, "error": err}));
+        }
+        if !enabled {
+            return Response::json(
+                200,
+                json!({"ok": true, "message": "uBlock Origin will not load on the next start."}),
+            );
+        }
+        match install_ublock(&self.layout, self.fetcher.as_ref()) {
+            Ok(version) => Response::json(
+                200,
+                json!({
+                    "ok": true,
+                    "message": format!("uBlock Origin {version} is installed. It loads the next time Chromium starts.")
+                }),
+            ),
+            Err(err) => Response::json(502, json!({"ok": false, "error": err})),
+        }
+    }
+
+    fn post_brave(&mut self, request: &Request) -> Response {
+        let body = json_body(request).unwrap_or(json!({}));
+        let profile = body
+            .get("profile")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty());
+        let brave_root = brave::brave_user_data_dir(self.brave_root.as_deref());
+        match brave::import_brave(
+            &brave_root,
+            profile,
+            &self.layout.profile_dir(&self.settings.profile_directory),
+        ) {
+            Ok(report) => {
+                self.brave_listed = Some(report.extensions.listed.len());
+                Response::json(200, brave_response(&report))
+            }
+            Err(err) => Response::json(400, json!({"ok": false, "error": err})),
+        }
+    }
+
+    fn post_diagnostics(&mut self, request: &Request) -> Response {
+        let body = json_body(request).unwrap_or(json!({}));
+        let note = body
+            .get("note")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .chars()
+            .take(20_000)
+            .collect::<String>();
+        let state = engine::load_state(&self.layout.engine_root()).unwrap_or_default();
+        let configured = search::normalize_searxng(&self.settings.searxng_url);
+        let reachable = configured.as_ref().map(|url| self.cached_probe(url));
+        let choice = search::choose_search(configured.as_deref(), reachable.unwrap_or(false));
+        let app_update = updates::load_app_update(&self.layout.app_update_path());
+        let input = DiagnosticInput {
+            app_version: VERSION.into(),
+            channel: CHANNEL.into(),
+            engine_version: state.current_version,
+            pending_engine: state
+                .pending
+                .as_ref()
+                .map(|pending| pending.version.clone()),
+            previous_engine: state.previous_version,
+            theme: self.settings.theme.clone(),
+            searxng_configured: configured.is_some(),
+            searxng_reachable: reachable,
+            effective_search: match choice {
+                SearchChoice::Searxng => "searxng".into(),
+                SearchChoice::DuckDuckGo => "duckduckgo".into(),
+            },
+            ublock_enabled: self.settings.ublock_enabled,
+            ublock_installed: installed_ublock_dir(&self.layout.extensions_root()).is_some(),
+            hardware_acceleration: self.settings.hardware_acceleration,
+            bookmark_bar: self.settings.show_bookmark_bar,
+            profile: self.settings.profile_directory.clone(),
+            app_update_configured: !self.settings.app_update_manifest_url.trim().is_empty(),
+            app_update_version: app_update.and_then(|state| state.pending_version),
+            last_engine_failure: state.last_failure,
+            brave_extensions_listed: self.brave_listed,
+            note,
+        };
+        let dest = self
+            .layout
+            .diagnostics_root()
+            .join(diagnostics::feedback_file_name(SystemTime::now()));
+        if let Err(err) = diagnostics::write_bundle(&dest, &input) {
+            return Response::json(500, json!({"ok": false, "error": err}));
+        }
+        let bytes = std::fs::metadata(&dest).map(|meta| meta.len()).unwrap_or(0);
+        Response::json(
+            200,
+            json!({"ok": true, "file": dest.display().to_string(), "bytes": bytes}),
+        )
+    }
+}
+
+fn brave_response(report: &BraveImportReport) -> Value {
+    json!({
+        "ok": true,
+        "message": format!(
+            "Imported {} bookmarks from {} ({} already present). Listed {} extensions and skipped {} components.",
+            report.bookmarks.added,
+            report.profile_name,
+            report.bookmarks.skipped,
+            report.extensions.listed.len(),
+            report.extensions.skipped_components
+        ),
+        "extensions": report.extensions.listed.iter().map(|item| json!({
+            "id": item.id,
+            "name": item.name,
+            "version": item.version,
+            "enabled": item.enabled
+        })).collect::<Vec<_>>()
+    })
+}
+
+fn json_body(request: &Request) -> Result<Value, String> {
+    if request.body.is_empty() {
+        return Ok(json!({}));
+    }
+    serde_json::from_slice(&request.body).map_err(|err| format!("body is not JSON: {err}"))
+}
+
+fn query_param(query: &str, key: &str) -> Option<String> {
+    for (name, value) in url::form_urlencoded::parse(query.as_bytes()) {
+        if name == key {
+            return Some(value.into_owned());
+        }
+    }
+    None
+}
+
+pub fn bind_loopback(port: u16) -> std::io::Result<TcpListener> {
+    TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+}
+
+pub fn health_is_doogle(port: u16) -> bool {
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_millis(400)) else {
+        return false;
+    };
+    stream
+        .set_read_timeout(Some(Duration::from_millis(800)))
+        .ok();
+    stream
+        .set_write_timeout(Some(Duration::from_millis(800)))
+        .ok();
+    if stream
+        .write_all(b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        .is_err()
+    {
+        return false;
+    }
+    let mut buffer = String::new();
+    let _ = stream.read_to_string(&mut buffer);
+    buffer.contains("\"name\":\"doogle-pro\"")
+}
+
+pub fn serve(listener: TcpListener, center: Arc<Mutex<ControlCenter>>, shutdown: Arc<AtomicBool>) {
+    listener.set_nonblocking(true).ok();
+    while !shutdown.load(Ordering::Relaxed) {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                stream.set_nonblocking(false).ok();
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(8)));
+                if let Ok(request) = read_request(&mut stream) {
+                    let host = request
+                        .headers
+                        .iter()
+                        .find(|(name, _)| name == "host")
+                        .map(|(_, value)| value.clone())
+                        .unwrap_or_default();
+                    let response = {
+                        let mut guard = center.lock().unwrap_or_else(|err| err.into_inner());
+                        guard.handle(&request, host_is_loopback(&host))
+                    };
+                    let _ = stream.write_all(&response.to_bytes());
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        if buffer.len() > 1_100_000 {
+            return Err("request too large".into());
+        }
+        let read = stream.read(&mut chunk).map_err(|err| err.to_string())?;
+        if read == 0 {
+            break;
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        if find_subsequence(&buffer, b"\r\n\r\n").is_some() {
+            let header_end = find_subsequence(&buffer, b"\r\n\r\n").unwrap();
+            let head = String::from_utf8_lossy(&buffer[..header_end]);
+            let length = head
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    if name.eq_ignore_ascii_case("content-length") {
+                        value.trim().parse::<usize>().ok()
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(0);
+            if buffer.len() >= header_end + 4 + length {
+                break;
+            }
+        }
+    }
+    parse_request(&buffer)
+}
+
+pub fn launcher_banner(port: u16) -> String {
+    format!(
+        "Doogle Pro {VERSION} ({CHANNEL})\nLauncher: http://127.0.0.1:{port}/\nLeave this window open. It serves DuckDuckGo and Doogle SearXNG fallback, and it checks for updates.\nClosing it leaves the browser windows up, but address-bar search needs Doogle Pro running."
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fetch::ScriptedFetcher;
+
+    fn center(dir: &std::path::Path) -> ControlCenter {
+        let layout = Layout::new(dir);
+        layout.ensure().unwrap();
+        ControlCenter {
+            layout,
+            token: "token-test".into(),
+            settings: Settings::default(),
+            fetcher: Box::new(ScriptedFetcher::default()),
+            probe_cache: None,
+            brave_root: None,
+            brave_listed: None,
+            last_report: None,
+        }
+    }
+
+    fn request(method: &str, target: &str, token: Option<&str>, body: &str) -> Request {
+        let mut headers = vec![("host".into(), "127.0.0.1:47331".into())];
+        if let Some(token) = token {
+            headers.push(("x-doogle-token".into(), token.into()));
+        }
+        if !body.is_empty() {
+            headers.push(("content-length".into(), body.len().to_string()));
+        }
+        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        Request {
+            method: method.into(),
+            path: path.into(),
+            query: query.into(),
+            headers,
+            body: body.as_bytes().to_vec(),
+        }
+    }
+
+    #[test]
+    fn search_fallback_settings_themes_and_page_are_local() {
+        let dir = crate::util::test_dir("control");
+        let mut center = center(&dir);
+        let health = center.handle(&request("GET", "/api/health", None, ""), true);
+        assert!(String::from_utf8(health.body)
+            .unwrap()
+            .contains("\"name\":\"doogle-pro\""));
+        let ddg = center.handle(&request("GET", "/search?q=rust+lang", None, ""), true);
+        assert_eq!(ddg.status, 302);
+        assert!(ddg
+            .extra
+            .iter()
+            .any(|(_, value)| value.starts_with("https://duckduckgo.com/?q=rust%20lang")));
+
+        center.settings.searxng_url = "https://search.example".into();
+        center.fetcher = Box::new(ScriptedFetcher {
+            probes: [("https://search.example".into(), true)]
+                .into_iter()
+                .collect(),
+            ..ScriptedFetcher::default()
+        });
+        let home = center.handle(&request("GET", "/search?q=maps", None, ""), true);
+        assert!(home
+            .extra
+            .iter()
+            .any(|(_, value)| value.starts_with("https://search.example/search?q=maps")));
+        center.probe_cache = None;
+        center.fetcher = Box::new(ScriptedFetcher::default());
+        let away = center.handle(&request("GET", "/search?q=maps", None, ""), true);
+        assert!(away
+            .extra
+            .iter()
+            .any(|(_, value)| value.contains("duckduckgo.com")));
+
+        let denied = center.handle(
+            &request("POST", "/api/settings", None, "{\"theme\":\"no\"}"),
+            true,
+        );
+        assert_eq!(denied.status, 403);
+        let remote = center.handle(
+            &request("POST", "/api/settings", Some("token-test"), "{}"),
+            false,
+        );
+        assert_eq!(remote.status, 403);
+        let bad = center.handle(
+            &request(
+                "POST",
+                "/api/settings",
+                Some("token-test"),
+                "{\"searxng_url\":\"not a url\"}",
+            ),
+            true,
+        );
+        assert_eq!(bad.status, 400);
+        let saved = center.handle(
+            &request(
+                "POST",
+                "/api/settings",
+                Some("token-test"),
+                "{\"searxng_url\":\"https://search.example/search\",\"hardware_acceleration\":false}",
+            ),
+            true,
+        );
+        assert_eq!(saved.status, 200);
+        assert!(!center.settings.hardware_acceleration);
+        let theme = center.handle(
+            &request(
+                "POST",
+                "/api/theme",
+                Some("token-test"),
+                "{\"id\":\"clean-light\"}",
+            ),
+            true,
+        );
+        assert_eq!(theme.status, 200);
+        assert!(dir
+            .join("themes")
+            .join("clean-light")
+            .join("manifest.json")
+            .is_file());
+        let status = center.handle(&request("GET", "/api/status", Some("token-test"), ""), true);
+        let text = String::from_utf8(status.body).unwrap();
+        assert!(text.contains("BOB HUD Dark"));
+        assert!(text.contains("Doogle Midnight"));
+        assert!(text.contains("Clean Light"));
+        assert!(text.contains("duckduckgo"));
+        let page = center.handle(&request("GET", "/", None, ""), true);
+        let html = String::from_utf8(page.body).unwrap();
+        assert!(html.contains("token-test"));
+        assert!(!html.contains("__DOOGLE_TOKEN__"));
+        assert!(html.contains("default-src 'none'"));
+        assert!(html.contains("No Google services"));
+        assert!(launcher_banner(47331).contains("DuckDuckGo"));
+        assert!(launcher_banner(47331).contains("Leave this window open"));
+        assert!(host_is_loopback("127.0.0.1:47331"));
+        assert!(!host_is_loopback("example.com"));
+    }
+
+    #[test]
+    fn http_parser_reads_the_body() {
+        let raw = b"POST /api/theme HTTP/1.1\r\nHost: 127.0.0.1:9\r\nContent-Length: 10\r\n\r\n{\"id\":\"x\"}";
+        let request = parse_request(raw).unwrap();
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.path, "/api/theme");
+        assert_eq!(request.body, b"{\"id\":\"x\"}");
+    }
+
+    #[test]
+    fn server_answers_health_on_localhost() {
+        let dir = crate::util::test_dir("control-server");
+        let center = Arc::new(Mutex::new(center(&dir)));
+        let listener = bind_loopback(0).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let flag = shutdown.clone();
+        let handle = thread::spawn(move || serve(listener, center, flag));
+        let mut ok = false;
+        for _ in 0..50 {
+            if health_is_doogle(port) {
+                ok = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(ok);
+        shutdown.store(true, Ordering::Relaxed);
+        handle.join().unwrap();
+    }
+}

@@ -1,0 +1,15 @@
+[package]
+name = "doogle-pro"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "Doogle Pro, a privacy-first Windows browser launcher"
+
+[[bin]]
+name = "DooglePro"
+path = "src/main.rs"
+
+[dependencies]
+doogle-core = { path = "../doogle-core" }

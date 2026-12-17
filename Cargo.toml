@@ -1,0 +1,18 @@
+[workspace]
+members = ["crates/doogle-core", "crates/doogle-pro"]
+resolver = "2"
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+rust-version = "1.88"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+panic = "abort"
+strip = "symbols"
+incremental = false
