@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'self'">
+  <title>Welcome to Doogle Pro</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --panel: #121a2b;
+      --line: #1e3a4c;
+      --text: #e7f6ff;
+      --muted: #93a4b8;
+      --accent: #22d3ee;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(900px 420px at 100% -10%, color-mix(in srgb, var(--accent) 28%, transparent), transparent 55%),
+        var(--bg);
+      color: var(--text);
+      font: 16px/1.45 "Segoe UI", system-ui, sans-serif;
+    }
+    main { width: min(880px, calc(100% - 32px)); margin: 0 auto; padding: 36px 0 48px; }
+    .mark { display: flex; gap: 14px; align-items: center; }
+    h1 { margin: 0; font-size: 34px; letter-spacing: -0.03em; }
+    .sub { color: var(--muted); }
+    .steps { display: flex; gap: 8px; margin: 22px 0; }
+    .step {
+      flex: 1;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 6px 10px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .step.on { color: #042026; background: var(--accent); border-color: transparent; font-weight: 650; }
+    .card {
+      background: color-mix(in srgb, var(--panel) 92%, transparent);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 22px;
+    }
+    .themes, .choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .choices { grid-template-columns: 1fr 1fr; }
+    button, input {
+      font: inherit;
+      color: var(--text);
+    }
+    .swatch, .choice, button {
+      border: 1px solid var(--line);
+      background: #0e1726;
+      border-radius: 14px;
+      text-align: left;
+      padding: 12px;
+      cursor: pointer;
+    }
+    .swatch.active, .choice.active { outline: 2px solid var(--accent); }
+    .preview {
+      height: 72px;
+      border-radius: 10px;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: flex-end;
+      padding: 8px;
+      font-size: 12px;
+    }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+    button.primary { background: var(--accent); color: #042026; border-color: transparent; font-weight: 700; }
+    input[type="text"] {
+      width: 100%;
+      margin-top: 8px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: #0b1220;
+      padding: 10px;
+    }
+    ul { margin: 8px 0 0; padding-left: 18px; }
+    #message { min-height: 1.3em; color: var(--muted); }
+    @media (max-width: 720px) {
+      .themes, .choices, .steps { grid-template-columns: 1fr; display: grid; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="mark">
+      <svg xmlns="http://www.w3.org/2000/svg" width="42" height="42" viewBox="0 0 32 32" aria-label="Doogle">
+        <rect width="32" height="32" rx="8" fill="#0b1220"/>
+        <path d="M9 7.5h7.6a7.2 7.2 0 0 1 0 14.4H9V7.5z" fill="none" stroke="#e7f6ff" stroke-width="2.3"/>
+        <circle cx="16.4" cy="14.7" r="2" fill="#22d3ee"/>
+      </svg>
+      <div>
+        <h1>Welcome to Doogle Pro</h1>
+        <p class="sub">A short setup. DuckDuckGo is ready if you skip ahead.</p>
+      </div>
+    </div>
+    <div class="steps" id="dots"></div>
+    <section class="card" id="panel"></section>
+    <p id="message" role="status"></p>
+  </main>
+  <script id="boot" type="application/json">{"token":"__DOOGLE_TOKEN__"}</script>
+  <script>
+    const token = JSON.parse(document.getElementById("boot").textContent).token;
+    const headers = { "Content-Type": "application/json", "X-Doogle-Token": token };
+    const panel = document.getElementById("panel");
+    const message = document.getElementById("message");
+    const titles = ["Theme", "Import", "Search", "Start"];
+    let step = 0;
+    let themes = [];
+    let selected = "bob-hud-dark";
+    let searchMode = "duckduckgo";
+    function say(text) { message.textContent = text || ""; }
+    async function api(path, options) {
+      const response = await fetch(path, Object.assign({ headers: headers }, options || {}));
+      const data = await response.json();
+      if (!response.ok || data.ok === false) throw new Error(data.error || "Request failed");
+      return data;
+    }
+    function paint(theme) {
+      if (!theme) return;
+      document.documentElement.style.setProperty("--bg", theme.frame);
+      document.documentElement.style.setProperty("--panel", theme.toolbar || theme.frame);
+      document.documentElement.style.setProperty("--accent", theme.accent);
+      document.documentElement.style.setProperty("--text", theme.text);
+    }
+    function dots() {
+      const root = document.getElementById("dots");
+      root.textContent = "";
+      titles.forEach(function (title, index) {
+        const el = document.createElement("div");
+        el.className = "step" + (index === step ? " on" : "");
+        el.textContent = (index + 1) + ". " + title;
+        root.appendChild(el);
+      });
+    }
+    function button(label, className, action) {
+      const el = document.createElement("button");
+      el.type = "button";
+      el.className = className || "";
+      el.textContent = label;
+      el.addEventListener("click", action);
+      return el;
+    }
+    function render() {
+      dots();
+      panel.textContent = "";
+      if (step === 0) renderTheme();
+      else if (step === 1) renderImport();
+      else if (step === 2) renderSearch();
+      else renderFinish();
+    }
+    function renderTheme() {
+      const h = document.createElement("h2");
+      h.textContent = "Pick your theme";
+      const p = document.createElement("p");
+      p.className = "sub";
+      p.textContent = "The preview changes immediately. Doogle pages follow it right away. The browser tab strip follows when Chromium accepts the theme extension.";
+      const grid = document.createElement("div");
+      grid.className = "themes";
+      themes.forEach(function (theme) {
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "swatch" + (theme.id === selected ? " active" : "");
+        const preview = document.createElement("div");
+        preview.className = "preview";
+        preview.style.background = "linear-gradient(160deg, " + theme.frame + ", " + theme.toolbar + ")";
+        preview.style.color = theme.text;
+        preview.textContent = theme.accent;
+        preview.style.borderBottom = "4px solid " + theme.accent;
+        const name = document.createElement("strong");
+        name.textContent = theme.name;
+        const desc = document.createElement("div");
+        desc.className = "sub";
+        desc.textContent = theme.description;
+        card.appendChild(preview);
+        card.appendChild(name);
+        card.appendChild(desc);
+        card.addEventListener("click", function () {
+          selected = theme.id;
+          paint(theme);
+          api("/api/theme", { method: "POST", body: JSON.stringify({ id: theme.id }) })
+            .then(function (data) { say(data.toolbar_explanation || "Theme saved."); })
+            .catch(function (err) { say(err.message); });
+          render();
+        });
+        grid.appendChild(card);
+      });
+      panel.appendChild(h);
+      panel.appendChild(p);
+      panel.appendChild(grid);
+      panel.appendChild(nav(false));
+    }
+    function renderImport() {
+      const h = document.createElement("h2");
+      h.textContent = "Bring your bookmarks";
+      const p = document.createElement("p");
+      p.className = "sub";
+      p.textContent = "Bookmarks are copied, folders included. Brave and Chrome stay untouched. Extensions are listed so you can add the ones you want.";
+      const row = document.createElement("div");
+      row.className = "row";
+      row.appendChild(button("Import Brave bookmarks", "primary", function () { importFrom("brave"); }));
+      row.appendChild(button("Import Chrome bookmarks", "", function () { importFrom("chrome"); }));
+      row.appendChild(button("Install uBlock Origin", "", function () {
+        say("Downloading uBlock Origin…");
+        api("/api/blocking", { method: "POST", body: JSON.stringify({ enabled: true }) })
+          .then(function (data) { say(data.message || "uBlock Origin is ready for the next start."); })
+          .catch(function (err) { say(err.message); });
+      }));
+      const guide = document.createElement("p");
+      guide.className = "sub";
+      guide.textContent = "Other Chrome extensions: open chrome://extensions, turn on Developer mode, and drag in the Chromium Web Store helper from github.com/NeverDecaf/chromium-web-store. That contacts Google only when you install an extension. uBlock Origin here comes from GitHub and is checked with SHA-256.";
+      const list = document.createElement("ul");
+      list.id = "imported";
+      panel.appendChild(h);
+      panel.appendChild(p);
+      panel.appendChild(row);
+      panel.appendChild(guide);
+      panel.appendChild(list);
+      panel.appendChild(nav(true));
+    }
+    function importFrom(source) {
+      say("Reading " + source + "…");
+      api("/api/import", { method: "POST", body: JSON.stringify({ source: source }) })
+        .then(function (data) {
+          say(data.message || "Import finished.");
+          const list = document.getElementById("imported");
+          if (!list) return;
+          list.textContent = "";
+          (data.extensions || []).forEach(function (item) {
+            const li = document.createElement("li");
+            li.textContent = item.name + " " + item.version;
+            list.appendChild(li);
+          });
+        })
+        .catch(function (err) { say(err.message); });
+    }
+    function renderSearch() {
+      const h = document.createElement("h2");
+      h.textContent = "Choose search";
+      const p = document.createElement("p");
+      p.className = "sub";
+      p.textContent = "DuckDuckGo works on any PC. A Doogle SearXNG address is used only while it answers, then search falls back to DuckDuckGo.";
+      const grid = document.createElement("div");
+      grid.className = "choices";
+      [["duckduckgo", "DuckDuckGo", "Ready now. Nothing else to configure."], ["searxng", "Doogle SearXNG", "Optional. Used when it is reachable."]].forEach(function (item) {
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "choice" + (searchMode === item[0] ? " active" : "");
+        const name = document.createElement("strong");
+        name.textContent = item[1];
+        const desc = document.createElement("div");
+        desc.className = "sub";
+        desc.textContent = item[2];
+        card.appendChild(name);
+        card.appendChild(desc);
+        card.addEventListener("click", function () { searchMode = item[0]; render(); });
+        grid.appendChild(card);
+      });
+      const input = document.createElement("input");
+      input.id = "searx";
+      input.type = "text";
+      input.placeholder = "https://search.example";
+      input.spellcheck = false;
+      panel.appendChild(h);
+      panel.appendChild(p);
+      panel.appendChild(grid);
+      panel.appendChild(input);
+      panel.appendChild(nav(true));
+    }
+    function renderFinish() {
+      const h = document.createElement("h2");
+      h.textContent = "Finish and start browsing";
+      const p = document.createElement("p");
+      p.className = "sub";
+      p.textContent = "You can open this guide again from the Doogle Pro control center. Setup stays on this PC only.";
+      const row = document.createElement("div");
+      row.className = "row";
+      row.appendChild(button("Start browsing", "primary", finish));
+      row.appendChild(button("Back", "", function () { step = 2; render(); }));
+      panel.appendChild(h);
+      panel.appendChild(p);
+      panel.appendChild(row);
+    }
+    function nav(back) {
+      const row = document.createElement("div");
+      row.className = "row";
+      if (back) row.appendChild(button("Back", "", function () { step -= 1; render(); }));
+      row.appendChild(button(step === 2 ? "Review" : "Continue", "primary", function () {
+        if (step === 2) saveSearch().then(function () { step += 1; render(); }).catch(function (err) { say(err.message); });
+        else { step += 1; render(); }
+      }));
+      return row;
+    }
+    function saveSearch() {
+      const url = searchMode === "searxng" ? document.getElementById("searx").value : "";
+      return api("/api/settings", { method: "POST", body: JSON.stringify({ searxng_url: url }) });
+    }
+    function finish() {
+      api("/api/onboarding/complete", { method: "POST", body: "{}" })
+        .then(function () { window.location.href = "/"; })
+        .catch(function (err) { say(err.message); });
+    }
+    api("/api/status").then(function (status) {
+      themes = status.themes || [];
+      selected = status.theme || selected;
+      const current = themes.find(function (theme) { return theme.id === selected; });
+      paint(current);
+      render();
+    }).catch(function (err) { say(err.message); });
+    setInterval(function () {
+      fetch("/api/theme/live").then(function (response) { return response.json(); }).then(function (data) {
+        if (data && data.frame) paint(data);
+        if (data && data.toolbar_note) say(data.toolbar_note);
+      }).catch(function () {});
+    }, 800);
+  </script>
+</body>
+</html>

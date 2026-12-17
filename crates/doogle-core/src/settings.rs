@@ -63,6 +63,9 @@ pub struct Settings {
     pub restore_on_startup: bool,
     #[serde(default = "default_port")]
     pub local_port: u16,
+    /// First-run wizard. Stays off until the user finishes or skips it.
+    #[serde(default)]
+    pub onboarding_complete: bool,
 }
 
 impl Default for Settings {
@@ -81,6 +84,7 @@ impl Default for Settings {
             update_channel: default_channel(),
             restore_on_startup: true,
             local_port: DEFAULT_LOCAL_PORT,
+            onboarding_complete: false,
         }
     }
 }
@@ -150,6 +154,7 @@ mod tests {
         assert!(settings.show_bookmark_bar);
         assert_eq!(settings.update_channel, "beta");
         assert_eq!(settings.loopback_port(), DEFAULT_LOCAL_PORT);
+        assert!(!settings.onboarding_complete);
         assert!(!format!("{settings:?}").contains("192.168."));
     }
 

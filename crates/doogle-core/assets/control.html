@@ -122,7 +122,7 @@
       <section style="margin-top:14px">
         <h2>Theme</h2>
         <div class="themes" id="themes"></div>
-        <p class="sub" id="theme-note">A theme applies the next time the browser process starts.</p>
+        <p class="sub" id="theme-note">Doogle pages change as soon as you click. The tab strip updates when Chromium accepts the theme extension, without closing tabs. If this build keeps that theme locked, the tab strip matches on the next start.</p>
       </section>
       <section style="margin-top:14px">
         <h2>Downloads, profile, hardware</h2>
@@ -198,6 +198,13 @@
       }
       return data;
     }
+    function applyPalette(theme) {
+      if (!theme) return;
+      document.documentElement.style.setProperty("--bg", theme.frame);
+      document.documentElement.style.setProperty("--panel", theme.toolbar || "#121a2b");
+      document.documentElement.style.setProperty("--accent", theme.accent);
+      document.documentElement.style.setProperty("--text", theme.text);
+    }
     function fill(status) {
       document.getElementById("pill-app").textContent = "Doogle Pro " + status.app.version + " " + status.app.channel;
       const engine = status.engine.current ? status.engine.current : "not installed";
@@ -230,7 +237,11 @@
         button.appendChild(desc);
         button.addEventListener("click", function () {
           api("/api/theme", { method: "POST", body: JSON.stringify({ id: theme.id }) })
-            .then(function () { say(theme.name + " will apply the next time Chromium starts.", "ok"); return refresh(); })
+            .then(function (data) {
+              applyPalette(theme);
+              say(data.toolbar_explanation || (theme.name + " is saved."), "ok");
+              return refresh();
+            })
             .catch(function (err) { say(err.message, "error"); });
         });
         themes.appendChild(button);
@@ -262,6 +273,9 @@
       const engineState = update.engine ? update.engine.state : "unknown";
       const appState = update.app ? update.app.state : "unknown";
       document.getElementById("update-summary").textContent = "Engine: " + engineState + ". Doogle Pro update: " + appState + ".";
+      const active = (status.themes || []).find(function (theme) { return theme.id === status.theme; });
+      applyPalette(active);
+      if (status.toolbar_note) say(status.toolbar_note, "ok");
     }
     function refresh() {
       return api("/api/status").then(fill);
@@ -317,7 +331,14 @@
         .then(function (data) { say("Wrote " + data.file + ". Send that zip back with your notes.", "ok"); })
         .catch(function (err) { say(err.message, "error"); });
     });
+    document.getElementById("theme-note").insertAdjacentHTML("beforeend", " <a id=\"welcome-link\" href=\"/welcome\">Open the welcome wizard</a>.");
     refresh().catch(function (err) { say(err.message, "error"); });
+    setInterval(function () {
+      fetch("/api/theme/live", { headers: headers }).then(function (response) { return response.json(); }).then(function (data) {
+        applyPalette(data);
+        if (data.toolbar_note) say(data.toolbar_note, "ok");
+      }).catch(function () {});
+    }, 800);
   </script>
 </body>
 </html>

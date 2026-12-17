@@ -43,6 +43,24 @@ pub struct BraveImportReport {
     pub extensions: ExtensionReport,
 }
 
+pub fn chrome_user_data_dir(override_path: Option<&Path>) -> PathBuf {
+    if let Some(path) = override_path {
+        if !path.as_os_str().is_empty() {
+            return path.to_path_buf();
+        }
+    }
+    if let Some(value) = std::env::var_os("DOOGLE_PRO_CHROME_USER_DATA") {
+        if !value.is_empty() {
+            return PathBuf::from(value);
+        }
+    }
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("Google")
+        .join("Chrome")
+        .join("User Data")
+}
+
 pub fn brave_user_data_dir(override_path: Option<&Path>) -> PathBuf {
     if let Some(path) = override_path {
         if !path.as_os_str().is_empty() {

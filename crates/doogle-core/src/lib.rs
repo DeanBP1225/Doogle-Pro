@@ -5,7 +5,7 @@
 //! stages, and rolls back. The launcher does not use Google services or
 //! Microsoft WebView2.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 pub mod app;
 pub mod blocking;
@@ -16,8 +16,11 @@ pub mod cli;
 pub mod control;
 pub mod diagnostics;
 pub mod engine;
+pub mod extid;
 pub mod fetch;
 pub mod guide;
+pub mod icon;
+pub mod install;
 pub mod paths;
 pub mod privacy;
 pub mod process;
@@ -28,6 +31,10 @@ pub mod themes;
 pub mod updates;
 pub mod util;
 pub mod version;
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub mod winicon;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const CHANNEL: &str = "beta";

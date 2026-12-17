@@ -179,6 +179,85 @@ pub fn theme_extension_dir(root: &Path, theme_id: &str) -> PathBuf {
     root.join(theme_id)
 }
 
+pub fn toolbar_theme_explanation() -> &'static str {
+    "Doogle pages change immediately. The tab strip and toolbar are a Chromium theme extension, and the browser download is never modified. Doogle asks Ungoogled Chromium to enable that theme without closing tabs. Chromium repaints the toolbar when it accepts the change. If this build keeps the loaded theme locked for the session, the tab strip matches the choice the next time the browser starts. The status line says which one happened."
+}
+
+pub fn theme_live_json(theme: &ThemePack) -> Value {
+    json!({
+        "id": theme.id,
+        "name": theme.name,
+        "description": theme.description,
+        "frame": rgb_hex(theme.colors.frame),
+        "toolbar": rgb_hex(theme.colors.toolbar),
+        "accent": rgb_hex(theme.colors.button_background),
+        "text": rgb_hex(theme.colors.tab_text),
+        "ntp": rgb_hex(theme.colors.ntp_background)
+    })
+}
+
+pub fn write_switcher(dir: &Path, port: u16) -> Result<PathBuf, String> {
+    fs::create_dir_all(dir).map_err(|err| err.to_string())?;
+    write_json(
+        &dir.join("manifest.json"),
+        &json!({
+            "manifest_version": 3,
+            "name": "Doogle Theme Switcher",
+            "version": "1.0.0",
+            "description": "Applies the selected Doogle Pro theme without closing tabs.",
+            "permissions": ["management"],
+            "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
+            "background": {"service_worker": "background.js"}
+        }),
+    )?;
+    let script = format!(
+        r#"const port = {port};
+let seen = "";
+async function tick() {{
+  try {{
+    const live = await fetch("http://127.0.0.1:" + port + "/api/theme/live");
+    const data = await live.json();
+    if (!data || !data.name || data.name === seen) return;
+    seen = data.name;
+    const all = await chrome.management.getAll();
+    const themes = all.filter((item) => item.type === "theme" || item.name === "BOB HUD Dark" || item.name === "Doogle Midnight" || item.name === "Clean Light");
+    const wanted = themes.find((item) => item.name === data.name);
+    let applied = false;
+    let detail = "Chromium did not list a matching theme extension yet.";
+    if (wanted) {{
+      for (const theme of themes) {{
+        if (theme.id !== wanted.id && theme.enabled) {{
+          try {{ await chrome.management.setEnabled(theme.id, false); }} catch (err) {{}}
+        }}
+      }}
+      if (!wanted.enabled) {{
+        try {{
+          await chrome.management.setEnabled(wanted.id, true);
+          applied = true;
+          detail = "Chromium enabled " + wanted.name + " without closing tabs.";
+        }} catch (err) {{
+          detail = "Chromium kept the current toolbar theme for this session (" + err + "). It matches on the next start.";
+        }}
+      }} else {{
+        applied = true;
+        detail = wanted.name + " is already the toolbar theme.";
+      }}
+    }}
+    await fetch("http://127.0.0.1:" + port + "/api/theme/engine", {{
+      method: "POST",
+      headers: {{"Content-Type": "application/json"}},
+      body: JSON.stringify({{applied: applied, detail: detail}})
+    }});
+  }} catch (err) {{}}
+}}
+setInterval(tick, 700);
+tick();
+"#
+    );
+    fs::write(dir.join("background.js"), script).map_err(|err| err.to_string())?;
+    Ok(dir.to_path_buf())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,5 +288,13 @@ mod tests {
         assert!(dir.join("doogle-midnight").join("manifest.json").is_file());
         assert!(dir.join("clean-light").join("manifest.json").is_file());
         assert!(parse_theme_id("nope").is_none());
+        let switcher = write_switcher(&dir.join("switcher"), 47331).unwrap();
+        let manifest = fs::read_to_string(switcher.join("manifest.json")).unwrap();
+        assert!(manifest.contains("management"));
+        let script = fs::read_to_string(switcher.join("background.js")).unwrap();
+        assert!(script.contains("setEnabled"));
+        assert!(script.contains("47331"));
+        assert!(toolbar_theme_explanation().contains("immediately"));
+        assert!(toolbar_theme_explanation().contains("next time"));
     }
 }

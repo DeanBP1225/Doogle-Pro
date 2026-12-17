@@ -129,8 +129,10 @@ fn launch(
         fetcher,
         probe_cache: None,
         brave_root: None,
+        chrome_root: None,
         brave_listed: None,
         last_report: None,
+        toolbar_note: String::new(),
     }));
     let shutdown = Arc::new(AtomicBool::new(false));
     let server_shutdown = shutdown.clone();
@@ -172,7 +174,8 @@ fn launch(
         log_err(&log_path, &err);
         return Err(err);
     }
-    let urls = startup_urls(layout, &cli.urls, open_settings, port);
+    let onboarding_complete = center_settings(&center).onboarding_complete;
+    let urls = startup_urls(layout, &cli.urls, open_settings, onboarding_complete, port);
     let plan = match build_launch_plan(layout, &center_settings(&center), &urls, cli.private, port)
     {
         Ok(plan) => plan,
@@ -184,6 +187,8 @@ fn launch(
             return Err(err);
         }
     };
+    #[cfg(windows)]
+    register_theme_extensions(layout);
     let mut browser = match process::spawn_hidden(&plan.chrome, &plan.args) {
         Ok(child) => child,
         Err(err) => {
@@ -197,6 +202,14 @@ fn launch(
     let _ = fs::write(layout.welcomed_path(), b"1");
     write_apply_script_if_needed(layout, install_dir)?;
     append_log(&log_path, "browser process started");
+    #[cfg(windows)]
+    {
+        let stop = shutdown.clone();
+        let pid = browser.id();
+        let engine = layout.engine_root().join("current");
+        let icon = layout.root.join("doogle.ico");
+        thread::spawn(move || crate::winicon::paint_browser_icons(stop, pid, engine, icon));
+    }
     match browser.wait() {
         Ok(status) => append_log(&log_path, &format!("browser process exited ({status})")),
         Err(err) => append_log(&log_path, &format!("browser wait failed: {err}")),
@@ -213,6 +226,28 @@ fn center_settings(center: &Arc<Mutex<ControlCenter>>) -> Settings {
         .unwrap_or_else(|err| err.into_inner())
         .settings
         .clone()
+}
+
+#[cfg(windows)]
+fn register_theme_extensions(layout: &Layout) {
+    use std::process::Command;
+    for theme in themes::builtin_themes() {
+        let dir = layout.themes_root().join(theme.id);
+        let entry = crate::extid::external_extension(&dir.display().to_string(), "1.0.0", true);
+        for command_line in crate::extid::registry_add_commands(&entry) {
+            if command_line.is_empty() {
+                continue;
+            }
+            let mut command = Command::new(&command_line[0]);
+            command.args(&command_line[1..]);
+            crate::process::hide_console_window(&mut command);
+            let _ = command.output();
+        }
+    }
+    append_log(
+        &layout.log_path(),
+        "registered Doogle theme extensions for the current Windows user",
+    );
 }
 
 fn log_err(path: &Path, err: &str) {
@@ -255,11 +290,18 @@ pub fn startup_urls(
     layout: &Layout,
     requested: &[String],
     open_settings: bool,
+    onboarding_complete: bool,
     port: u16,
 ) -> Vec<String> {
     let home = format!("http://127.0.0.1:{port}/");
+    let welcome = format!("http://127.0.0.1:{port}/welcome");
     if open_settings {
         let mut urls = vec![home];
+        urls.extend(requested.iter().cloned());
+        return urls;
+    }
+    if !onboarding_complete {
+        let mut urls = vec![welcome];
         urls.extend(requested.iter().cloned());
         return urls;
     }
@@ -280,6 +322,10 @@ pub struct LaunchPlan {
 
 pub fn extension_dirs(layout: &Layout, settings: &Settings) -> Vec<String> {
     let mut dirs = Vec::new();
+    let switcher = layout.themes_root().join("switcher");
+    if switcher.join("manifest.json").is_file() {
+        dirs.push(switcher.display().to_string());
+    }
     if let Some(id) = themes::parse_theme_id(&settings.theme) {
         let dir = layout.themes_root().join(themes::theme_by_id(id).id);
         if dir.join("manifest.json").is_file() {
@@ -303,6 +349,8 @@ pub fn build_launch_plan(
 ) -> Result<LaunchPlan, String> {
     layout.ensure()?;
     themes::install_builtin_themes(&layout.themes_root())?;
+    themes::write_switcher(&layout.themes_root().join("switcher"), port)?;
+    let _ = fs::write(layout.root.join("doogle.ico"), crate::icon::build_ico());
     let chrome = engine::current_chrome(&layout.engine_root())
         .ok_or_else(|| "Ungoogled Chromium is not installed yet".to_string())?;
     let profile = sanitize_profile_name(&settings.profile_directory)?;
@@ -443,8 +491,11 @@ mod tests {
         let policy = fs::read_to_string(layout.policy_path()).unwrap();
         assert!(policy.contains("force_balanced_enabled"));
         assert!(!policy.to_ascii_lowercase().contains("google.com"));
-        assert!(startup_urls(&layout, &[], true, 9)
+        assert!(startup_urls(&layout, &[], true, true, 9)
             .iter()
             .any(|url| url.contains(":9/")));
+        assert!(startup_urls(&layout, &[], false, false, 9)
+            .iter()
+            .any(|url| url.ends_with("/welcome")));
     }
 }

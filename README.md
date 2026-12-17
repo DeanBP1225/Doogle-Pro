@@ -8,7 +8,11 @@ DuckDuckGo is the search engine on a fresh install, so the app works on any PC w
 
 Build the portable zip on a Windows machine (or let the Windows CI artifact do it), send `DooglePro-1.0.0-windows-x64.zip`, and have Dave unzip it anywhere. The zip contains a `portable` marker, so bookmarks, the Chromium profile, and the downloaded engine stay in a `data` folder next to `DooglePro.exe`. Nothing is written to a fixed home-LAN address, and nothing has to be installed.
 
-Dave double-clicks `DooglePro.exe`. No console window opens. The first launch downloads the latest Ungoogled Chromium Windows x64 zip from the official GitHub release, checks the SHA-256 published with that release, and then opens the browser. Search fallback and update checks run in the background and are written to `data\logs\launcher.log`. The launcher exits when the browser process exits. Starting `DooglePro.exe` again opens another browser window.
+Run `DoogleProSetup.exe` to install for the current Windows account. It copies Doogle Pro to `%LocalAppData%\DooglePro`, adds Start Menu and Desktop shortcuts with the Doogle icon, and registers an uninstaller in Apps & features. It does not ask for an administrator password. The first launch opens the welcome wizard: theme, Brave or Chrome bookmarks, and search. DuckDuckGo is ready if you leave the SearXNG field empty.
+
+A zip with a `portable` file next to `DooglePro.exe` still keeps data beside the program instead of installing it.
+
+Dave can also double-click `DooglePro.exe` from a portable zip. No console window opens. The first launch downloads the latest Ungoogled Chromium Windows x64 zip from the official GitHub release, checks the SHA-256 published with that release, and then opens the browser. Search fallback and update checks run in the background and are written to `data\logs\launcher.log`. The launcher exits when the browser process exits. Starting `DooglePro.exe` again opens another browser window.
 
 Feedback is a zip from the control center, or:
 

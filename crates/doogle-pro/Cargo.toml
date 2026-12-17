@@ -11,5 +11,20 @@ description = "Doogle Pro, a privacy-first Windows browser launcher"
 name = "DooglePro"
 path = "src/main.rs"
 
+[[bin]]
+name = "DoogleProSetup"
+path = "src/setup.rs"
+
 [dependencies]
 doogle-core = { path = "../doogle-core" }
+
+[build-dependencies]
+doogle-core = { path = "../doogle-core" }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

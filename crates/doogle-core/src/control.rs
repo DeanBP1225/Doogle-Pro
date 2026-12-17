@@ -26,6 +26,7 @@ use crate::updates::{self, UpdateReport};
 use crate::{CHANNEL, VERSION};
 
 const PAGE: &str = include_str!("../assets/control.html");
+const WELCOME: &str = include_str!("../assets/welcome.html");
 
 pub struct ControlCenter {
     pub layout: Layout,
@@ -34,8 +35,10 @@ pub struct ControlCenter {
     pub fetcher: Box<dyn Fetcher>,
     pub probe_cache: Option<ProbeCache>,
     pub brave_root: Option<PathBuf>,
+    pub chrome_root: Option<PathBuf>,
     pub brave_listed: Option<usize>,
     pub last_report: Option<UpdateReport>,
+    pub toolbar_note: String,
 }
 
 pub struct Request {
@@ -202,6 +205,15 @@ impl ControlCenter {
         if request.path == "/" && request.method == "GET" {
             return Response::html(PAGE.replace("__DOOGLE_TOKEN__", &self.token));
         }
+        if request.path == "/welcome" && request.method == "GET" {
+            return Response::html(WELCOME.replace("__DOOGLE_TOKEN__", &self.token));
+        }
+        if request.path == "/api/theme/live" && request.method == "GET" {
+            return self.theme_live_response();
+        }
+        if request.path == "/api/theme/engine" && request.method == "POST" {
+            return self.post_theme_engine(request);
+        }
         if !request.path.starts_with("/api/") {
             return Response::json(404, json!({"ok": false, "error": "not found"}));
         }
@@ -212,6 +224,8 @@ impl ControlCenter {
             ("GET", "/api/status") => Response::json(200, self.status_value()),
             ("POST", "/api/settings") => self.post_settings(request),
             ("POST", "/api/theme") => self.post_theme(request),
+            ("POST", "/api/onboarding/complete") => self.post_onboarding_complete(),
+            ("POST", "/api/import") => self.post_import(request),
             ("POST", "/api/updates/check") => self.post_updates(),
             ("POST", "/api/blocking") => self.post_blocking(request),
             ("POST", "/api/brave/import") => self.post_brave(request),
@@ -272,14 +286,10 @@ impl ControlCenter {
                 "public_default": "https://duckduckgo.com/?q={searchTerms}"
             },
             "theme": self.settings.theme,
-            "themes": builtin_themes().iter().map(|theme| json!({
-                "id": theme.id,
-                "name": theme.name,
-                "description": theme.description,
-                "frame": themes::rgb_hex(theme.colors.frame),
-                "accent": themes::rgb_hex(theme.colors.button_background),
-                "text": themes::rgb_hex(theme.colors.tab_text)
-            })).collect::<Vec<_>>(),
+            "onboarding_complete": self.settings.onboarding_complete,
+            "toolbar_note": self.toolbar_note,
+            "toolbar_explanation": themes::toolbar_theme_explanation(),
+            "themes": builtin_themes().iter().map(themes::theme_live_json).collect::<Vec<_>>(),
             "downloads": {
                 "configured": self.settings.download_dir,
                 "effective": download.display().to_string(),
@@ -362,16 +372,104 @@ impl ControlCenter {
             return Response::json(400, json!({"ok": false, "error": "unknown theme"}));
         }
         self.settings.theme = id.to_string();
+        self.toolbar_note.clear();
         if let Err(err) = themes::install_builtin_themes(&self.layout.themes_root()) {
             return Response::json(500, json!({"ok": false, "error": err}));
         }
         if let Err(err) = self.settings.save(&self.layout.settings_path()) {
             return Response::json(500, json!({"ok": false, "error": err}));
         }
-        Response::json(
-            200,
-            json!({"ok": true, "theme": id, "restart_required": true}),
-        )
+        let theme = themes::theme_by_id(themes::parse_theme_id(id).expect("checked"));
+        let mut body = themes::theme_live_json(theme);
+        body["ok"] = json!(true);
+        body["live"] = json!(true);
+        body["toolbar_explanation"] = json!(themes::toolbar_theme_explanation());
+        Response::json(200, body)
+    }
+
+    fn theme_live_response(&self) -> Response {
+        let theme = themes::parse_theme_id(&self.settings.theme)
+            .map(themes::theme_by_id)
+            .unwrap_or_else(|| themes::theme_by_id(themes::ThemeId::BobHudDark));
+        let mut body = themes::theme_live_json(theme);
+        body["ok"] = json!(true);
+        body["toolbar_note"] = json!(self.toolbar_note);
+        body["explanation"] = json!(themes::toolbar_theme_explanation());
+        let mut response = Response::json(200, body);
+        response
+            .extra
+            .push(("Access-Control-Allow-Origin".into(), "*".into()));
+        response
+    }
+
+    fn post_theme_engine(&mut self, request: &Request) -> Response {
+        let body = json_body(request).unwrap_or(json!({}));
+        let applied = body
+            .get("applied")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let detail = body
+            .get("detail")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .chars()
+            .take(400)
+            .collect::<String>();
+        self.toolbar_note = if detail.is_empty() {
+            if applied {
+                "Chromium accepted the toolbar theme.".into()
+            } else {
+                "Chromium has not confirmed the toolbar theme yet.".into()
+            }
+        } else {
+            detail
+        };
+        let mut response = Response::json(200, json!({"ok": true, "applied": applied}));
+        response
+            .extra
+            .push(("Access-Control-Allow-Origin".into(), "*".into()));
+        response
+    }
+
+    fn post_onboarding_complete(&mut self) -> Response {
+        self.settings.onboarding_complete = true;
+        if let Err(err) = self.settings.save(&self.layout.settings_path()) {
+            return Response::json(500, json!({"ok": false, "error": err}));
+        }
+        Response::json(200, json!({"ok": true}))
+    }
+
+    fn post_import(&mut self, request: &Request) -> Response {
+        let body = json_body(request).unwrap_or(json!({}));
+        let source = body
+            .get("source")
+            .and_then(Value::as_str)
+            .unwrap_or("brave");
+        let profile = body
+            .get("profile")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty());
+        let root = match source {
+            "brave" => brave::brave_user_data_dir(self.brave_root.as_deref()),
+            "chrome" => brave::chrome_user_data_dir(self.chrome_root.as_deref()),
+            _ => {
+                return Response::json(
+                    400,
+                    json!({"ok": false, "error": "source must be brave or chrome"}),
+                )
+            }
+        };
+        match brave::import_brave(
+            &root,
+            profile,
+            &self.layout.profile_dir(&self.settings.profile_directory),
+        ) {
+            Ok(report) => {
+                self.brave_listed = Some(report.extensions.listed.len());
+                Response::json(200, brave_response(&report))
+            }
+            Err(err) => Response::json(400, json!({"ok": false, "error": err})),
+        }
     }
 
     fn post_updates(&mut self) -> Response {
@@ -632,8 +730,10 @@ mod tests {
             fetcher: Box::new(ScriptedFetcher::default()),
             probe_cache: None,
             brave_root: None,
+            chrome_root: None,
             brave_listed: None,
             last_report: None,
+            toolbar_note: String::new(),
         }
     }
 
@@ -748,6 +848,17 @@ mod tests {
         assert!(!html.contains("__DOOGLE_TOKEN__"));
         assert!(html.contains("default-src 'none'"));
         assert!(html.contains("No Google services"));
+        let welcome = center.handle(&request("GET", "/welcome", None, ""), true);
+        let welcome_html = String::from_utf8(welcome.body).unwrap();
+        assert!(welcome_html.contains("Pick your theme"));
+        assert!(welcome_html.contains("Bring your bookmarks"));
+        assert!(welcome_html.contains("Choose search"));
+        assert!(welcome_html.contains("Finish and start browsing"));
+        assert!(welcome_html.contains("DuckDuckGo"));
+        let live = center.handle(&request("GET", "/api/theme/live", None, ""), true);
+        let live_body = String::from_utf8(live.body).unwrap();
+        assert!(live_body.contains("bob-hud-dark") || live_body.contains("clean-light"));
+        assert!(live_body.contains("immediately"));
         assert!(launcher_banner(47331).contains("DuckDuckGo"));
         assert!(!launcher_banner(47331).contains("Leave this window open"));
         assert!(launcher_banner(47331).contains("background"));
