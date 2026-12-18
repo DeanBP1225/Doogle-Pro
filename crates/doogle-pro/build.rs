@@ -12,6 +12,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=DOOGLE_PRO_PAYLOAD");
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let ico = out.join("doogle.ico");
+    let icon_src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/doogle.ico");
+    println!("cargo:rerun-if-changed={}", icon_src.display());
     std::fs::write(&ico, doogle_core::icon::build_ico()).unwrap();
     println!("cargo:rerun-if-changed=build.rs");
 
@@ -20,7 +22,7 @@ fn main() {
         let rc_path = out.join("doogle.rc");
         let manifest = out.join("doogle.manifest");
         std::fs::write(&manifest, doogle_core::install::windows_application_manifest()).unwrap();
-        let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "1.0.1".into());
+        let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "1.0.2".into());
         let numeric = version_commas(&version);
         std::fs::write(
             &rc_path,

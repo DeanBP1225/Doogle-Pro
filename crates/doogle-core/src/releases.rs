@@ -260,7 +260,7 @@ pub fn parse_setup_release(body: &str) -> Result<SetupRelease, String> {
         .iter()
         .filter(|asset| is_setup_package(asset.get("name").and_then(Value::as_str).unwrap_or("")))
         .max_by_key(|asset| setup_rank(asset.get("name").and_then(Value::as_str).unwrap_or("")))
-        .ok_or_else(|| "release has no DoogleProSetup Windows asset".to_string())?;
+        .ok_or_else(|| "release has no Doogle Pro installer asset".to_string())?;
     let checksum = assets.iter().find(|asset| {
         is_checksum_asset(asset.get("name").and_then(Value::as_str).unwrap_or(""))
     });
@@ -289,14 +289,19 @@ pub fn parse_setup_release(body: &str) -> Result<SetupRelease, String> {
 
 fn is_setup_package(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    name.contains("doogleprosetup")
-        && (name.ends_with(".zip") || name.ends_with(".exe"))
-        && (name.contains("windows") || name.ends_with(".exe"))
+    let archive = name.ends_with(".zip") || name.ends_with(".exe");
+    if !archive {
+        return false;
+    }
+    let installer = name.contains("dooglepro-installer") || name.contains("doogleprosetup");
+    installer && (name.contains("windows") || name.ends_with(".exe"))
 }
 
 fn setup_rank(name: &str) -> u8 {
     let name = name.to_ascii_lowercase();
-    if name.contains("windows-x64") && name.ends_with(".zip") {
+    if name.contains("dooglepro-installer") && name.contains("windows-x64") && name.ends_with(".zip") {
+        4
+    } else if name.contains("windows-x64") && name.ends_with(".zip") {
         3
     } else if name.ends_with(".zip") {
         2
@@ -419,6 +424,29 @@ mod tests {
         let release = parse_setup_release(json).unwrap();
         assert_eq!(release.version, "1.2.0");
         assert_eq!(release.asset_name, "DoogleProSetup-1.2.0-windows-x64.zip");
+        let labelled = r#"{
+          "tag_name": "v1.0.2",
+          "assets": [
+            {"name": "DooglePro-Portable-1.0.2-windows-x64.zip", "size": 10, "browser_download_url": "https://example.invalid/portable.zip"},
+            {"name": "DoogleProSetup-1.0.2-windows-x64.zip", "size": 20, "browser_download_url": "https://example.invalid/legacy.zip"},
+            {"name": "DooglePro-Installer-1.0.2-windows-x64.zip", "size": 30, "browser_download_url": "https://example.invalid/installer.zip"},
+            {"name": "SHA256SUMS.txt", "size": 90, "browser_download_url": "https://example.invalid/SHA256SUMS.txt"}
+          ]
+        }"#;
+        let preferred = parse_setup_release(labelled).unwrap();
+        assert_eq!(preferred.asset_name, "DooglePro-Installer-1.0.2-windows-x64.zip");
+        assert_eq!(preferred.download_url, "https://example.invalid/installer.zip");
+        let legacy_only = r#"{
+          "tag_name": "v1.0.1",
+          "assets": [
+            {"name": "DooglePro-1.0.1-windows-x64.zip", "size": 10, "browser_download_url": "https://example.invalid/old-portable.zip"},
+            {"name": "DoogleProSetup-1.0.1-windows-x64.zip", "size": 20, "browser_download_url": "https://example.invalid/old-setup.zip"}
+          ]
+        }"#;
+        assert_eq!(
+            parse_setup_release(legacy_only).unwrap().asset_name,
+            "DoogleProSetup-1.0.1-windows-x64.zip"
+        );
         assert_eq!(release.asset_size, 20);
         assert_eq!(release.checksum_name.as_deref(), Some("SHA256SUMS.txt"));
         assert!(crate::version::is_newer(&release.version, "1.0.0"));

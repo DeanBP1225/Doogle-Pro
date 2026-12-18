@@ -6,6 +6,7 @@
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'self'">
   <title>Welcome to Doogle Pro</title>
+  <link rel="icon" type="image/png" href="__DOOGLE_ICON__">
   <style>
     :root {
       --bg: #0b1220;
@@ -27,6 +28,7 @@
     }
     main { width: min(880px, calc(100% - 32px)); margin: 0 auto; padding: 36px 0 48px; }
     .mark { display: flex; gap: 14px; align-items: center; }
+    .mark img.logo { width: 56px; height: 56px; flex: none; }
     h1 { margin: 0; font-size: 34px; letter-spacing: -0.03em; }
     .sub { color: var(--muted); }
     .steps { display: flex; gap: 8px; margin: 22px 0; }
@@ -89,11 +91,7 @@
 <body>
   <main>
     <div class="mark">
-      <svg xmlns="http://www.w3.org/2000/svg" width="42" height="42" viewBox="0 0 32 32" aria-label="Doogle">
-        <rect width="32" height="32" rx="8" fill="#0b1220"/>
-        <path d="M9 7.5h7.6a7.2 7.2 0 0 1 0 14.4H9V7.5z" fill="none" stroke="#e7f6ff" stroke-width="2.3"/>
-        <circle cx="16.4" cy="14.7" r="2" fill="#22d3ee"/>
-      </svg>
+      <img class="logo" src="__DOOGLE_ICON__" width="56" height="56" alt="Doogle Pro, a Blenheim Cavalier King Charles Spaniel">
       <div>
         <h1>Welcome to Doogle Pro</h1>
         <p class="sub">A short setup. DuckDuckGo is ready if you skip ahead.</p>
@@ -251,10 +249,10 @@
       h.textContent = "Choose search";
       const p = document.createElement("p");
       p.className = "sub";
-      p.textContent = "DuckDuckGo is the default. Brave Search, Startpage, and Mojeek never use Google or Microsoft. Doogle SearXNG is used only while it answers, then search falls back to Brave Search or DuckDuckGo.";
+      p.textContent = "DuckDuckGo is the default. Brave Search, Startpage, and Mojeek never use Google or Microsoft. If configured, your self-hosted SearXNG instance is used while it answers, and search falls back automatically when it's offline.";
       const grid = document.createElement("div");
       grid.className = "choices";
-      [["duckduckgo", "DuckDuckGo", "Ready now. Nothing else to configure."], ["brave", "Brave Search", "Independent index."], ["startpage", "Startpage", "Private results from an independent index."], ["mojeek", "Mojeek", "Its own crawler. No Google or Microsoft."], ["searxng", "Doogle SearXNG", "Used when it is reachable."]].forEach(function (item) {
+      [["duckduckgo", "DuckDuckGo", "Ready now. Nothing else to configure."], ["brave", "Brave Search", "Independent index."], ["startpage", "Startpage", "Private results from an independent index."], ["mojeek", "Mojeek", "Its own crawler. No Google or Microsoft."], ["searxng", "Your own SearXNG", "Your self-hosted instance, used while it answers."]].forEach(function (item) {
         const card = document.createElement("button");
         card.type = "button";
         card.className = "choice" + (searchMode === item[0] ? " active" : "");

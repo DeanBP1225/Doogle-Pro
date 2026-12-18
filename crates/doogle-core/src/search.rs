@@ -1,5 +1,5 @@
-//! DuckDuckGo is the built-in public search. A configured Doogle SearXNG
-//! instance is used only while it answers; otherwise the query goes to DuckDuckGo.
+//! DuckDuckGo is the built-in public search. A configured self-hosted SearXNG
+//! instance is used only while it answers; otherwise the query goes to the fallback.
 
 use std::time::{Duration, Instant};
 
@@ -72,7 +72,7 @@ pub fn engine_label(engine: SearchEngine) -> &'static str {
         SearchEngine::Brave => "Brave Search",
         SearchEngine::Startpage => "Startpage",
         SearchEngine::Mojeek => "Mojeek",
-        SearchEngine::Searxng => "Doogle SearXNG",
+        SearchEngine::Searxng => "Your own SearXNG",
     }
 }
 

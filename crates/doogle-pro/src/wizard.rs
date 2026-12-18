@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
     InvalidateRect, RoundRect, SelectObject, SetBkColor, SetBkMode, SetTextColor, CLEARTYPE_QUALITY,
-    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DT_CENTER, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC, HFONT, HGDIOBJ,
+    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HBRUSH, HDC, HFONT, HGDIOBJ,
     OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
 };
 use windows::Win32::System::Com::{
@@ -35,13 +35,13 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, DrawIconEx, GetClientRect, GetDlgCtrlID, GetDlgItem, GetSystemMetrics,
-    GetMessageW, GetWindowTextLengthW, GetWindowTextW, LoadIconW, PostMessageW, PostQuitMessage,
+    GetMessageW, GetWindowTextLengthW, GetWindowTextW, LoadImageW, PostMessageW, PostQuitMessage,
     RegisterClassExW, SendMessageW, SetWindowTextW, ShowWindow, TranslateMessage, BS_AUTOCHECKBOX,
     CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBS_DROPDOWNLIST, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT,
-    DI_NORMAL, HMENU, LB_ADDSTRING, LB_RESETCONTENT, MSG, SW_HIDE, SW_SHOW, WINDOW_EX_STYLE,
+    DI_NORMAL, HICON, HMENU, ICON_BIG, ICON_SMALL, IMAGE_ICON, LB_ADDSTRING, LB_RESETCONTENT, LR_SHARED, MSG, SM_CXICON, SM_CXSMICON, SW_HIDE, SW_SHOW, WINDOW_EX_STYLE,
     WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORBTN, WM_CTLCOLOREDIT,
     WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM, WM_ERASEBKGND, WM_PAINT,
-    WM_SETFONT, WNDCLASSEXW, WS_BORDER, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPED, WS_SYSMENU,
+    WM_SETFONT, WM_SETICON, WNDCLASSEXW, WS_BORDER, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPED, WS_SYSMENU,
     WS_TABSTOP, WS_VISIBLE, WS_VSCROLL, BS_OWNERDRAW,
 };
 
@@ -85,6 +85,9 @@ const ID_LAUNCH: i32 = 1302;
 const ID_BADGE: i32 = 2001;
 const ID_TITLE: i32 = 2002;
 const ID_TAG: i32 = 2003;
+
+/// `SS_NOPREFIX`: show `&` as a character instead of an accelerator underline.
+const SS_NOPREFIX: u32 = 0x0080;
 
 const BROWSER_CHOICES: &[(i32, &str, &str)] = &[
     (ID_BRAVE, "brave", "Brave"),
@@ -136,12 +139,15 @@ pub fn run(upgrade: bool) -> i32 {
         let _ = InitCommonControlsEx(&icc);
         let class_name: Vec<u16> = "DoogleProSetupWizard\0".encode_utf16().collect();
         let instance = module_instance();
+        let big = load_module_icon(GetSystemMetrics(SM_CXICON).max(32));
+        let small = load_module_icon(GetSystemMetrics(SM_CXSMICON).max(16));
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(wnd_proc),
             hInstance: instance,
-            hIcon: LoadIconW(Some(instance), PCWSTR(1 as *const u16)).unwrap_or_default(),
+            hIcon: HICON(big),
+            hIconSm: HICON(small),
             hbrBackground: CreateSolidBrush(COLORREF(0x002A170F)),
             lpszClassName: PCWSTR(class_name.as_ptr()),
             ..Default::default()
@@ -166,6 +172,8 @@ pub fn run(upgrade: bool) -> i32 {
             None,
         );
         let Ok(hwnd) = hwnd else { return 1 };
+        let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(big as isize)));
+        let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(small as isize)));
         let dark: u32 = 1;
         if DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const u32 as *const _, 4).is_err() {
             let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(19), &dark as *const u32 as *const _, 4);
@@ -381,11 +389,11 @@ unsafe fn build(hwnd: HWND) {
     combo(hwnd, instance, dpi, ID_SEARCH, 28, 472, 320, 180);
     add_combo(hwnd, ID_SEARCH, "DuckDuckGo (Default)");
     add_combo(hwnd, ID_SEARCH, "Brave Search");
-    add_combo(hwnd, ID_SEARCH, "Doogle SearXNG");
+    add_combo(hwnd, ID_SEARCH, "Your own SearXNG");
     add_combo(hwnd, ID_SEARCH, "Startpage");
     add_combo(hwnd, ID_SEARCH, "Mojeek");
     select_combo(hwnd, ID_SEARCH, search_index(&request.search_engine));
-    label(hwnd, instance, dpi, 1405, "SearXNG address", 360, 452, 200, 20);
+    label(hwnd, instance, dpi, 1405, "Your SearXNG address", 360, 452, 220, 20);
     edit(hwnd, instance, dpi, ID_SEARX, &request.searxng_url, 360, 472, 360, 26);
     combo(hwnd, instance, dpi, ID_FALLBACK, 360, 504, 220, 80);
     add_combo(hwnd, ID_FALLBACK, "Fallback: DuckDuckGo");
@@ -416,10 +424,13 @@ unsafe fn build(hwnd: HWND) {
     listbox(hwnd, instance, dpi, ID_LOG, 28, 268, 660, 240);
     label(hwnd, instance, dpi, ID_SUMMARY, "", 28, 150, 660, 230);
     check(hwnd, instance, dpi, ID_LAUNCH, "Launch Doogle Pro now", 28, 400, 320, 24, true);
-    button(hwnd, instance, dpi, ID_QUICK, "Quick Upgrade (use saved settings)", 28, 210, 340, 36);
-    button(hwnd, instance, dpi, ID_BACK, "Back", 380, 790, 100, 32);
-    button(hwnd, instance, dpi, ID_NEXT, "Next", 490, 790, 100, 32);
-    button(hwnd, instance, dpi, ID_CANCEL, "Cancel", 600, 790, 100, 32);
+    button(hwnd, instance, dpi, ID_QUICK, "Quick Upgrade (use saved settings)", 28, 210, 360, 36);
+    let back = crate::wizard_ui::back_button();
+    let next = crate::wizard_ui::next_button();
+    let cancel = crate::wizard_ui::cancel_button();
+    button(hwnd, instance, dpi, ID_BACK, "Back", back.x, back.y, back.w, back.h);
+    button(hwnd, instance, dpi, ID_NEXT, "Next", next.x, next.y, next.w, next.h);
+    button(hwnd, instance, dpi, ID_CANCEL, "Cancel", cancel.x, cancel.y, cancel.w, cancel.h);
     apply_font(hwnd);
     for id in [ID_TITLE, ID_TAG, ID_BADGE] {
         if let Ok(child) = GetDlgItem(Some(hwnd), id) {
@@ -462,7 +473,15 @@ unsafe fn draw_button(lparam: LPARAM) {
     let _ = SetTextColor(draw.hDC, if primary { COLORREF(0x002A170F) } else { COLORREF(0x00F0E8E2) });
     let mut wide = wide_vec(&label);
     let mut rect = draw.rcItem;
-    let _ = DrawTextW(draw.hDC, &mut wide, &mut rect, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    let pad = ((rect.right - rect.left) / 18).clamp(8, 16);
+    rect.left += pad;
+    rect.right -= pad;
+    let _ = DrawTextW(
+        draw.hDC,
+        &mut wide,
+        &mut rect,
+        DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+    );
     let _ = SelectObject(draw.hDC, old_brush);
     let _ = SelectObject(draw.hDC, old_pen);
     let _ = DeleteObject(HGDIOBJ(brush.0));
@@ -486,9 +505,26 @@ unsafe fn paint_header(hwnd: HWND) {
     let _ = FillRect(dc, &rect, brush);
     let line = RECT { left: 0, top: px(dpi, 116), right: px(dpi, 980), bottom: px(dpi, 118) };
     let _ = FillRect(dc, &line, accent);
-    if let Ok(icon) = LoadIconW(Some(module_instance()), PCWSTR(1 as *const u16)) {
-        let side = px(dpi, 48);
-        let _ = DrawIconEx(dc, px(dpi, 18), px(dpi, 22), icon, side, side, 0, None, DI_NORMAL);
+    let side = px(dpi, crate::wizard_ui::header_icon_px());
+    if let Ok(handle) = LoadImageW(
+        Some(module_instance()),
+        PCWSTR(1 as *const u16),
+        IMAGE_ICON,
+        side,
+        side,
+        LR_SHARED,
+    ) {
+        let _ = DrawIconEx(
+            dc,
+            px(dpi, 16),
+            px(dpi, 18),
+            HICON(handle.0),
+            side,
+            side,
+            0,
+            None,
+            DI_NORMAL,
+        );
     }
     let _ = SetBkMode(dc, TRANSPARENT);
     let _ = SetTextColor(dc, COLORREF(0x00F0E8E2));
@@ -502,14 +538,13 @@ unsafe fn paint_header(hwnd: HWND) {
     let badge = STATE.lock().ok().and_then(|g| g.as_ref().map(|s| s.badge.clone())).unwrap_or_default();
     let _ = SetTextColor(dc, COLORREF(0x00EED322));
     text_at(dc, dpi, 78, 66, 560, 20, &badge);
-    let steps = ["1  Welcome", "2  Import & Options", "3  Installing", "4  Ready"];
-    for (index, label) in steps.iter().enumerate() {
+    for (index, label) in crate::wizard_ui::STEP_LABELS.iter().enumerate() {
         if index as i32 == step {
             let _ = SetTextColor(dc, COLORREF(0x00F8BD38));
         } else {
             let _ = SetTextColor(dc, COLORREF(0x00B8A394));
         }
-        text_at(dc, dpi, 78 + index as i32 * 160, 90, 156, 18, label);
+        text_at(dc, dpi, 28 + index as i32 * 185, 90, 180, 18, label);
     }
     if step == 2 {
         let track = RECT { left: px(dpi, 28), top: px(dpi, 150), right: px(dpi, 700), bottom: px(dpi, 176) };
@@ -528,7 +563,12 @@ unsafe fn paint_header(hwnd: HWND) {
 unsafe fn text_at(dc: HDC, dpi: u32, x: i32, y: i32, w: i32, h: i32, text: &str) {
     let mut wide = wide_vec(text);
     let mut rect = RECT { left: px(dpi, x), top: px(dpi, y), right: px(dpi, x + w), bottom: px(dpi, y + h) };
-    let _ = DrawTextW(dc, &mut wide, &mut rect, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+    let _ = DrawTextW(
+        dc,
+        &mut wide,
+        &mut rect,
+        DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+    );
 }
 
 unsafe fn erase_background(hwnd: HWND, dc: HDC) {
@@ -566,8 +606,19 @@ fn show_step(hwnd: HWND, step: i32) {
         set_visible(hwnd, STEP2, step == 2);
         set_visible(hwnd, STEP3, step == 3);
         if let Ok(back) = GetDlgItem(Some(hwnd), ID_BACK) {
-            let _ = EnableWindow(back, step == 1);
-            let _ = ShowWindow(back, if step == 0 || step == 1 { SW_SHOW } else { SW_HIDE });
+            let show_back = crate::wizard_ui::back_shown(step);
+            let _ = EnableWindow(back, show_back);
+            let _ = ShowWindow(back, if show_back { SW_SHOW } else { SW_HIDE });
+        }
+        if let Ok(progress) = GetDlgItem(Some(hwnd), ID_PROGRESS) {
+            let _ = ShowWindow(
+                progress,
+                if crate::wizard_ui::native_progress_shown(step) {
+                    SW_SHOW
+                } else {
+                    SW_HIDE
+                },
+            );
         }
         let upgrading = upgrading_badge();
         if let Ok(quick) = GetDlgItem(Some(hwnd), ID_QUICK) {
@@ -824,7 +875,7 @@ unsafe fn label(parent: HWND, instance: HINSTANCE, dpi: u32, id: i32, text: &str
         WINDOW_EX_STYLE::default(),
         wide_pcwstr("STATIC"),
         PCWSTR(wide.as_ptr()),
-        WS_CHILD | WS_VISIBLE,
+        WS_CHILD | WS_VISIBLE | WINDOW_STYLE(SS_NOPREFIX),
         px(dpi, x),
         px(dpi, y),
         px(dpi, w),
@@ -923,7 +974,7 @@ unsafe fn progress(parent: HWND, instance: HINSTANCE, dpi: u32) {
         WINDOW_EX_STYLE::default(),
         wide_pcwstr("msctls_progress32"),
         wide_pcwstr(""),
-        WS_CHILD | WS_VISIBLE,
+        WS_CHILD,
         px(dpi, 28),
         px(dpi, 200),
         px(dpi, 660),
@@ -1001,6 +1052,21 @@ fn wide_vec(text: &str) -> Vec<u16> {
 fn wide_pcwstr(text: &str) -> PCWSTR {
     let leaked = Box::leak(wide_vec(text).into_boxed_slice());
     PCWSTR(leaked.as_ptr())
+}
+
+fn load_module_icon(side: i32) -> *mut core::ffi::c_void {
+    unsafe {
+        LoadImageW(
+            Some(module_instance()),
+            PCWSTR(1 as *const u16),
+            IMAGE_ICON,
+            side,
+            side,
+            LR_SHARED,
+        )
+        .map(|handle| handle.0)
+        .unwrap_or(std::ptr::null_mut())
+    }
 }
 
 fn module_instance() -> HINSTANCE {

@@ -171,6 +171,12 @@ pub fn parse_request(buffer: &[u8]) -> Result<Request, String> {
     })
 }
 
+fn render_page(template: &str, token: &str) -> String {
+    template
+        .replace("__DOOGLE_TOKEN__", token)
+        .replace("__DOOGLE_ICON__", crate::icon::mascot_data_uri())
+}
+
 fn header_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
     headers
         .iter()
@@ -205,13 +211,13 @@ impl ControlCenter {
             return Response::redirect(&location);
         }
         if request.path == "/" && request.method == "GET" {
-            return Response::html(PAGE.replace("__DOOGLE_TOKEN__", &self.token));
+            return Response::html(render_page(PAGE, &self.token));
         }
         if request.path == "/welcome" && request.method == "GET" {
-            return Response::html(WELCOME.replace("__DOOGLE_TOKEN__", &self.token));
+            return Response::html(render_page(WELCOME, &self.token));
         }
         if request.path == "/upgrade" && request.method == "GET" {
-            return Response::html(include_str!("../assets/upgrade.html").replace("__DOOGLE_TOKEN__", &self.token));
+            return Response::html(render_page(include_str!("../assets/upgrade.html"), &self.token));
         }
         if request.path == "/api/theme/live" && request.method == "GET" {
             return self.theme_live_response();
@@ -400,7 +406,7 @@ impl ControlCenter {
             if !url.trim().is_empty() && search::normalize_searxng(url).is_none() {
                 return Response::json(
                     400,
-                    json!({"ok": false, "error": "SearXNG URL must be an http or https URL"}),
+                    json!({"ok": false, "error": "Your SearXNG URL must be an http or https URL"}),
                 );
             }
             self.settings.searxng_url = url.trim().to_string();
@@ -1273,7 +1279,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, String> {
 
 pub fn launcher_banner(port: u16) -> String {
     format!(
-        "Doogle Pro {VERSION} ({CHANNEL}) is running in the background. Control center: http://127.0.0.1:{port}/. Search uses DuckDuckGo, or Doogle SearXNG while that address answers."
+        "Doogle Pro {VERSION} ({CHANNEL}) is running in the background. Control center: http://127.0.0.1:{port}/. Search uses DuckDuckGo, or your own SearXNG while that address answers."
     )
 }
 
@@ -1409,8 +1415,11 @@ mod tests {
         let html = String::from_utf8(page.body).unwrap();
         assert!(html.contains("token-test"));
         assert!(!html.contains("__DOOGLE_TOKEN__"));
+        assert!(!html.contains("__DOOGLE_ICON__"));
+        assert!(html.contains("data:image/png;base64,"));
         assert!(html.contains("default-src 'none'"));
         assert!(html.contains("No Google services"));
+        assert!(text.contains("1.0.2"));
         let welcome = center.handle(&request("GET", "/welcome", None, ""), true);
         let welcome_html = String::from_utf8(welcome.body).unwrap();
         assert!(welcome_html.contains("Pick your theme"));
@@ -1418,6 +1427,8 @@ mod tests {
         assert!(welcome_html.contains("Choose search"));
         assert!(welcome_html.contains("Finish and start browsing"));
         assert!(welcome_html.contains("DuckDuckGo"));
+        assert!(welcome_html.contains("data:image/png;base64,"));
+        assert!(!welcome_html.contains("__DOOGLE_ICON__"));
         let live = center.handle(&request("GET", "/api/theme/live", None, ""), true);
         let live_body = String::from_utf8(live.body).unwrap();
         assert!(live_body.contains("bob-hud-dark") || live_body.contains("clean-light"));
@@ -1425,6 +1436,7 @@ mod tests {
         assert!(launcher_banner(47331).contains("DuckDuckGo"));
         assert!(!launcher_banner(47331).contains("Leave this window open"));
         assert!(launcher_banner(47331).contains("background"));
+        assert!(launcher_banner(47331).contains("1.0.2"));
         assert!(host_is_loopback("127.0.0.1:47331"));
         assert!(!host_is_loopback("example.com"));
     }

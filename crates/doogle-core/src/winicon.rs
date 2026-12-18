@@ -2,7 +2,9 @@
 //!
 //! The Chromium zip is never edited, so its SHA-256 stays valid. While the
 //! launcher is alive it finds the browser's top-level windows and sends
-//! `WM_SETICON`. That updates the title bar and the taskbar button.
+//! `WM_SETICON` with the embedded Cavalier King Charles Spaniel icon
+//! (`assets/icons/doogle.ico`, resource id 1, big and small). That updates the
+//! title bar, the taskbar button, and Alt-Tab, including when the window is unpinned.
 
 #![allow(unsafe_code)]
 
@@ -98,6 +100,7 @@ fn load_embedded_icons() -> (isize, isize) {
         let small_size = GetSystemMetrics(SM_CXSMICON).max(16);
         if let Ok(module) = GetModuleHandleW(PCWSTR::null()) {
             let instance = HINSTANCE(module.0);
+            // Resource 1 is the Cavalier icon linked by build.rs from assets/icons/doogle.ico.
             let big = LoadImageW(
                 Some(instance),
                 PCWSTR(1 as *const u16),

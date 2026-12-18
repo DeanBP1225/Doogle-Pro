@@ -1,31 +1,33 @@
 # Doogle Pro
 
+<img src="assets/icons/doogle-icon-128.png" alt="Doogle Pro mascot, a Blenheim Cavalier King Charles Spaniel" width="128" height="128">
+
 Doogle Pro is a privacy-first browser for Windows. A small Rust launcher starts official [Ungoogled Chromium](https://github.com/ungoogled-software/ungoogled-chromium-windows). It does not use Google services, Microsoft Edge, or WebView2.
 
 Download the latest Windows build from [GitHub Releases](https://github.com/DeanBP1225/Doogle-Pro/releases/latest).
 
 ## Install
 
-1. Download `DoogleProSetup-1.0.1-windows-x64.zip`.
+1. Download `DooglePro-Installer-1.0.2-windows-x64.zip`.
 2. Unzip it and run `DoogleProSetup.exe`.
 3. The first time, choose the install folder, shortcuts, search engine, and password manager. Setup saves those choices in `%AppData%\DooglePro\installer.ini`.
 4. The first launch of Doogle Pro downloads Ungoogled Chromium, checks its published SHA-256, and then opens the browser.
 
 The default install folder is `%LocalAppData%\DooglePro`. Bookmarks and settings stay in `%AppData%\DooglePro`. No administrator password is required.
 
-A portable zip, `DooglePro-1.0.1-windows-x64.zip`, can be unzipped anywhere. If a file named `portable` sits next to `DooglePro.exe`, data stays in a `data` folder beside the program.
+A portable zip, `DooglePro-Portable-1.0.2-windows-x64.zip`, can be unzipped anywhere. It contains a `DooglePro` folder. If a file named `portable` sits next to `DooglePro.exe`, data stays in a `data` folder beside the program.
 
 ## Upgrade
 
 Open **Check for updates** in the Control Center, then **Download and install**. Doogle Pro looks at [DeanBP1225/Doogle-Pro](https://github.com/DeanBP1225/Doogle-Pro/releases/latest), verifies `SHA256SUMS.txt` when the release includes it, and opens setup.
 
-On an upgrade, Welcome shows the version change, for example `Upgrade: v1.0.0 → v1.0.1`. **Quick Upgrade (use saved settings)** installs with the choices already saved in `installer.ini`. **Customize Options...** opens the options step. Browser import stays off unless you turn it on again.
+On an upgrade, Welcome shows the version change, for example `Upgrade: v1.0.1 → v1.0.2`. **Quick Upgrade (use saved settings)** installs with the choices already saved in `installer.ini`. **Customize Options...** opens the options step. Browser import stays off unless you turn it on again.
 
 You can point the updater at another GitHub repository from the Control Center or `installer.ini` if you publish your own fork.
 
 ## Features
 
-- DuckDuckGo is the search engine until you choose Brave Search, Startpage, Mojeek, or a Doogle SearXNG address. SearXNG is used only while it answers, then search falls back.
+- DuckDuckGo is the default search engine until you choose Brave Search, Startpage, Mojeek, or your own self-hosted SearXNG address. If configured, your SearXNG instance is used while it answers, and search falls back automatically when it's offline.
 - Read-only import of bookmarks, extensions, and extension settings from Brave, Chrome, Edge, Vivaldi, Opera, Firefox, and LibreWolf. The other browser's files are not changed.
 - Password manager choice: Doogle's built-in manager, Bitwarden or Vaultwarden, and Proton Pass.
 - Themes, Memory Saver, and a local Control Center for updates, import, and diagnostics.
@@ -34,4 +36,4 @@ You can point the updater at another GitHub repository from the Control Center o
 
 ## Building
 
-On Windows, `scripts/package-windows.ps1` runs the tests and writes `dist\DooglePro-1.0.1-windows-x64.zip`. Pushing a `v*` tag, or running the Release workflow by hand, builds both Windows zips and attaches them to the GitHub release with `SHA256SUMS.txt`.
+On Windows, `scripts/package-windows.ps1` runs the tests and writes `dist\DooglePro-Portable-1.0.2-windows-x64.zip`. Pushing a `v*` tag, or running the Release workflow by hand, builds the Installer and Portable Windows zips and attaches them to the GitHub release with `SHA256SUMS.txt`.

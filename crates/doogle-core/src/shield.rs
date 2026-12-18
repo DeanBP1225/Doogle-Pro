@@ -535,15 +535,19 @@ document.getElementById("pin").onclick = async () => {{
         ),
     )
     .map_err(|err| err.to_string())?;
+    let icon = crate::icon::mascot_data_uri();
     fs::write(
         dir.join("newtab.html"),
         format!(
             r##"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>New Tab</title>
+<link rel="icon" type="image/png" href="{icon}">
 <style>
 :root {{ --bg:#0b1220; --panel:#121a2b; --text:#e7f6ff; --muted:#93a4b8; --accent:#5a8a96; }}
 * {{ box-sizing:border-box; }}
 body {{ margin:0; min-height:100vh; background:var(--bg); color:var(--text); font:16px/1.4 Segoe UI,sans-serif; }}
 main {{ width:min(760px, calc(100% - 32px)); margin:0 auto; padding:64px 0; }}
+.hero {{ display:flex; gap:16px; align-items:center; }}
+.hero img {{ width:72px; height:72px; flex:none; }}
 h1 {{ font-size:40px; margin:0 0 8px; letter-spacing:-0.04em; }}
 form {{ display:flex; gap:8px; margin:24px 0; }}
 input {{ flex:1; border:1px solid #1e3a4c; background:#0e1726; color:var(--text); border-radius:12px; padding:14px; font:inherit; }}
@@ -553,8 +557,10 @@ a.tile {{ display:block; padding:14px; border-radius:12px; background:var(--pane
 .pills {{ display:flex; gap:8px; margin-top:28px; }}
 .pill {{ border:1px solid #1e3a4c; border-radius:999px; padding:6px 10px; color:var(--muted); font-size:13px; text-decoration:none; }}
 </style></head><body><main>
+<div class="hero"><img src="{icon}" width="72" height="72" alt="Doogle Pro, a Blenheim Cavalier King Charles Spaniel"><div>
 <h1>Doogle Pro <span style="font-size:14px;color:var(--muted)">{version}</span></h1>
 <p id="tag" style="color:var(--muted)">DuckDuckGo</p>
+</div></div>
 <form id="search"><input id="q" placeholder="Search" autocomplete="off"><button type="submit">Search</button></form>
 <div class="tiles" id="tiles"></div>
 <div class="pills">
@@ -754,6 +760,9 @@ mod tests {
         assert!(manifest.contains("newtab.html"));
         let newtab = fs::read_to_string(written.join("newtab.html")).unwrap();
         assert!(newtab.contains("/search?q="));
+        assert!(newtab.contains("data:image/png;base64,"));
+        assert!(newtab.contains(crate::VERSION));
+        assert!(newtab.contains("1.0.2"));
         let background = fs::read_to_string(written.join("background.js")).unwrap();
         assert!(background.contains("pinned: true"));
         assert!(background.contains("8000"));

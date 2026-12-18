@@ -39,7 +39,7 @@ pub fn help_text() -> String {
        DooglePro.exe --print-flags\n\
        DooglePro.exe --version\n\
      \n\
-     DuckDuckGo is the search engine until a Doogle SearXNG URL is saved.\n\
+     DuckDuckGo is the default search engine until you choose Brave Search, Startpage, Mojeek, or your own self-hosted SearXNG address.\n\
      Double-clicking opens the browser with no console window. Starting Doogle Pro again opens another window.\n\
      The background launcher exits when the browser exits. Notes are in launcher.log in the data directory.\n\
      Data lives in %APPDATA%\\DooglePro, or beside the exe when a portable file is present.\n\

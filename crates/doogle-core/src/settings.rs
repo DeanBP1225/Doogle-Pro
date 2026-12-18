@@ -38,13 +38,13 @@ fn default_port() -> u16 {
 pub struct Settings {
     #[serde(default = "default_schema")]
     pub schema: u32,
-    /// Personal Doogle SearXNG base URL. Empty on a fresh install.
+    /// Personal self-hosted SearXNG base URL. Empty on a fresh install.
     #[serde(default)]
     pub searxng_url: String,
     /// duckduckgo, brave, startpage, mojeek, or searxng. Empty keeps the older URL rule.
     #[serde(default)]
     pub search_engine: String,
-    /// Used when Doogle SearXNG does not answer. duckduckgo or brave.
+    /// Used when your SearXNG instance does not answer. duckduckgo or brave.
     #[serde(default = "default_fallback")]
     pub searxng_fallback: String,
     /// Optional note for a self-hosted Vaultwarden server.

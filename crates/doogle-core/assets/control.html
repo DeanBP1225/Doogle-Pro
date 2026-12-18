@@ -6,6 +6,7 @@
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'self'">
   <title>Doogle Pro</title>
+  <link rel="icon" type="image/png" href="__DOOGLE_ICON__">
   <style>
     :root {
       --bg: #0b1220;
@@ -30,7 +31,7 @@
     }
     header, main { width: min(1080px, calc(100% - 32px)); margin: 0 auto; }
     header { display: flex; gap: 16px; align-items: center; padding: 28px 0 12px; }
-    header svg { width: 42px; height: 42px; flex: none; }
+    header img.logo { width: 56px; height: 56px; flex: none; }
     h1 { font-size: 28px; margin: 0; letter-spacing: -0.03em; }
     h2 { font-size: 16px; margin: 0 0 10px; }
     .sub { color: var(--muted); margin: 2px 0 0; }
@@ -93,11 +94,7 @@
 </head>
 <body>
   <header>
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Doogle">
-      <rect width="32" height="32" rx="8" fill="#12352f"/>
-      <path d="M9 7.5h7.6a7.2 7.2 0 0 1 0 14.4H9V7.5z" fill="none" stroke="#e7f2ec" stroke-width="2.3"/>
-      <circle cx="15.2" cy="14.7" r="2" fill="#3dbe9a"/>
-    </svg>
+    <img class="logo" src="__DOOGLE_ICON__" width="56" height="56" alt="Doogle Pro, a Blenheim Cavalier King Charles Spaniel">
     <div>
       <h1>Doogle Pro</h1>
       <p class="sub">Control center · Ungoogled Chromium · beta</p>
@@ -112,18 +109,18 @@
     <div>
       <section>
         <h2>Search</h2>
-        <p class="sub">DuckDuckGo is ready on every PC. Brave Search, Startpage, and Mojeek are independent of Google and Microsoft. Doogle SearXNG is used only while it answers, then search falls back to Brave Search or DuckDuckGo.</p>
+        <p class="sub">DuckDuckGo is ready on every PC. Brave Search, Startpage, and Mojeek are independent of Google and Microsoft. If configured, your self-hosted SearXNG instance is used while it answers, and search falls back automatically when it's offline.</p>
         <label for="engine">Search engine</label>
         <select id="engine">
           <option value="duckduckgo">DuckDuckGo</option>
           <option value="brave">Brave Search</option>
-          <option value="searxng">Doogle SearXNG</option>
+          <option value="searxng">Your own SearXNG</option>
           <option value="startpage">Startpage</option>
           <option value="mojeek">Mojeek</option>
         </select>
-        <label for="searx">Doogle SearXNG URL</label>
+        <label for="searx">Your SearXNG URL</label>
         <input id="searx" type="text" placeholder="https://search.example" autocomplete="off" spellcheck="false">
-        <label for="fallback">SearXNG fallback</label>
+        <label for="fallback">Fallback if your SearXNG is offline</label>
         <select id="fallback">
           <option value="duckduckgo">DuckDuckGo</option>
           <option value="brave">Brave Search</option>

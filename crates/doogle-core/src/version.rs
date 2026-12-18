@@ -60,8 +60,10 @@ mod tests {
         assert_eq!(cmp_versions("1.0.0", "1.0.0"), Ordering::Equal);
         assert_eq!(cmp_versions("1.0", "1.0.0"), Ordering::Equal);
         assert!(is_newer("1.0.1", "1.0.0"));
+        assert!(is_newer("1.0.2", "1.0.1"));
         assert!(is_newer("1.10.0", "1.9.0"));
         assert!(!is_newer("1.0.0", "1.0.1"));
+        assert!(!is_newer("1.0.1", "1.0.2"));
         assert!(is_newer("159.0.8154.58-1.1", "159.0.8154.54-1.1"));
         assert!(is_newer("159.0.8154.58-1.2", "159.0.8154.58-1.1"));
         assert!(!is_newer("159.0.8154.58-1.1", "159.0.8154.58-1.1"));
