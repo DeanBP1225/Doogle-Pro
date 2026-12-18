@@ -319,7 +319,10 @@ impl InstallerFile {
         Some(Self {
             installed_version: values.get("installed_version").cloned().unwrap_or_default(),
             install_dir: PathBuf::from(values.get("install_dir").cloned().unwrap_or_default()),
-            desktop_shortcut: truth(values.get("desktop_shortcut").map(String::as_str)),
+            desktop_shortcut: values
+                .get("desktop_shortcut")
+                .map(|value| truth(Some(value.as_str())))
+                .unwrap_or(true),
             start_menu_shortcut: truth(values.get("start_menu_shortcut").map(String::as_str)),
             register_default_apps: truth(values.get("register_default_apps").map(String::as_str)),
             close_open_browsers: truth(values.get("close_open_browsers").map(String::as_str)),
@@ -609,7 +612,7 @@ mod tests {
         assert_eq!(entry.key, UNINSTALL_KEY);
         assert!(entry.uninstall_string.contains("DoogleProSetup.exe"));
         assert!(entry.uninstall_string.contains("--uninstall"));
-        assert_eq!(entry.display_version, "1.0.3-rc3");
+        assert_eq!(entry.display_version, "1.0.3-rc4");
         assert_eq!(taskbar_icon_poll_ms(0), 400);
         assert_eq!(taskbar_icon_poll_ms(9_000), 400);
         assert_eq!(taskbar_icon_poll_ms(10_000), 1500);
@@ -697,12 +700,12 @@ mod tests {
         assert_eq!(upgrade.github_repo, "dean-8gr2w/doogle-browser");
         std::fs::write(dir.join("DooglePro.exe"), b"MZ").unwrap();
         assert_eq!(remembered_version(&dir.join("missing"), &dir).as_deref(), Some("1.0.0"));
-        assert_eq!(upgrade_banner("1.0.3-rc2", "1.0.3-rc3"), "Upgrade: v1.0.3-rc2 → v1.0.3-rc3");
+        assert_eq!(upgrade_banner("1.0.3-rc3", "1.0.3-rc4"), "Upgrade: v1.0.3-rc3 → v1.0.3-rc4");
         let mut older = crate::settings::Settings::default();
         older.github_repo.clear();
         let seeded_blank = InstallerFile::from_settings(&older, Path::new(r"C:\DooglePro"));
         assert_eq!(seeded_blank.github_repo, crate::settings::DEFAULT_GITHUB_REPO);
-        assert_eq!(crate::VERSION, "1.0.3-rc3");
+        assert_eq!(crate::VERSION, "1.0.3-rc4");
         assert!(!settings.clear_feed);
         assert_eq!(settings.password_default, "proton");
         assert!(settings.password_proton);

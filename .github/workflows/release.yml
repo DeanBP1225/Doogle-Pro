@@ -102,11 +102,11 @@ jobs:
 
             Doogle Pro is a free, open-source, unsigned Windows program, so Windows Defender SmartScreen may say "Windows protected your PC" the first time you open it. Choose **More info → Run anyway**, and you can verify the zips with `SHA256SUMS.txt`.
 
-            ## What's fixed in 1.0.3-rc3
+            ## What's fixed in 1.0.3-rc4
 
-            - Privacy Shield's service worker is now `background-<version>.js`, so Chromium cannot keep serving the cached `1.0.0` worker. Extension welcome tabs close on startup.
-            - The running browser window uses the Cavalier King Charles Spaniel icon on the Windows 11 taskbar instead of the blue Chromium ball.
-            - Quick Upgrade rewrites the Desktop and Start Menu shortcuts onto `doogle-<version>.ico` and gives them the Doogle Pro taskbar id.
+            - Setup and the browser no longer crash with `0xC0000374` (`STATUS_HEAP_CORRUPTION`) while writing the taskbar property store. The shortcut and the live window can both keep the Cavalier icon.
+            - Silent setup refreshes the Desktop shortcut as well as the Start Menu shortcut.
+            - Privacy Shield still loads `background-<version>.js` so Chromium cannot reuse a cached service worker.
           files: |
             dist/DooglePro-Installer-*-windows-x64.zip
             dist/DooglePro-Portable-*-windows-x64.zip

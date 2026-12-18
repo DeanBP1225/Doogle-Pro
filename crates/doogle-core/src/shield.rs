@@ -958,6 +958,7 @@ mod tests {
         let worker = service_worker_name(crate::VERSION);
         assert_eq!(worker, format!("background-{}.js", crate::VERSION));
         assert_eq!(service_worker_name("1.0.3-rc3"), "background-1.0.3-rc3.js");
+        assert_eq!(service_worker_name("1.0.3-rc4"), "background-1.0.3-rc4.js");
         assert_eq!(
             manifest_value["background"]["service_worker"].as_str(),
             Some(worker.as_str())

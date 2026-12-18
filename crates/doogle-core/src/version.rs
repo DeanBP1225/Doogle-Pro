@@ -176,6 +176,7 @@ mod tests {
         assert_eq!(windows_file_version("v1.0.3"), "1.0.3.0");
         assert_eq!(chromium_extension_version("1.0.3-rc1"), "1.0.3.1");
         assert_eq!(chromium_extension_version("1.0.3-rc2"), "1.0.3.2");
+        assert_eq!(chromium_extension_version("1.0.3-rc4"), "1.0.3.4");
         assert_eq!(chromium_extension_version("1.0.3"), "1.0.3.100");
         assert_ne!(
             chromium_extension_version("1.0.3-rc1"),

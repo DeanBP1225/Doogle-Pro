@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use windows::core::{BOOL, GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HINSTANCE, HWND, LPARAM, PROPERTYKEY, WPARAM};
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
-use windows::Win32::System::Variant::VT_LPWSTR;
+use windows::Win32::System::Variant::{VT_EMPTY, VT_LPWSTR};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -42,6 +42,12 @@ struct Watch {
 }
 
 static WATCH: OnceLock<Mutex<Option<Watch>>> = OnceLock::new();
+
+const _: () = {
+    if cfg!(target_pointer_width = "64") {
+        assert!(std::mem::size_of::<PROPVARIANT>() == 24);
+    }
+};
 
 pub fn total_physical_bytes() -> Option<u64> {
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -260,19 +266,31 @@ pub fn stamp_store(store: &IPropertyStore, launcher: &str, icon: &str) -> Result
 }
 
 fn set_string(store: &IPropertyStore, pid: u32, value: &str) -> Result<(), String> {
+    // The UTF-16 buffer lives in a Rust Vec. IPropertyStore::SetValue copies it.
+    // PROPVARIANT's Drop calls PropVariantClear, and that CoTaskMemFree's
+    // VT_LPWSTR. Freeing a Rust pointer that way is STATUS_HEAP_CORRUPTION
+    // (0xC0000374). Detach the pointer before Drop runs.
     let mut wide: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
     let key = PROPERTYKEY {
         fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3),
         pid,
     };
-    unsafe {
+    let result = unsafe {
         let mut prop = PROPVARIANT::default();
-        let inner = std::ops::DerefMut::deref_mut(&mut prop.Anonymous.Anonymous);
-        inner.vt = VT_LPWSTR;
-        inner.Anonymous.pwszVal = PWSTR(wide.as_mut_ptr());
-        store.SetValue(&key, &prop).map_err(|err| err.to_string())?;
-    }
-    Ok(())
+        {
+            let inner = std::ops::DerefMut::deref_mut(&mut prop.Anonymous.Anonymous);
+            inner.vt = VT_LPWSTR;
+            inner.Anonymous.pwszVal = PWSTR(wide.as_mut_ptr());
+        }
+        let result = store.SetValue(&key, &prop);
+        {
+            let inner = std::ops::DerefMut::deref_mut(&mut prop.Anonymous.Anonymous);
+            inner.vt = VT_EMPTY;
+            inner.Anonymous.pwszVal = PWSTR(std::ptr::null_mut());
+        }
+        result
+    };
+    result.map_err(|err| err.to_string())
 }
 
 fn matches_browser(pid: u32, browser_pid: u32, engine: &str) -> bool {
