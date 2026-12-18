@@ -90,6 +90,7 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: Doogle Pro ${{ steps.version.outputs.version }}
           prerelease: ${{ steps.version.outputs.prerelease }}
+          make_latest: ${{ steps.version.outputs.prerelease == 'true' && 'false' || 'true' }}
           generate_release_notes: true
           body: |
             ## Which download should I pick?
@@ -102,11 +103,13 @@ jobs:
 
             Doogle Pro is a free, open-source, unsigned Windows program, so Windows Defender SmartScreen may say "Windows protected your PC" the first time you open it. Choose **More info → Run anyway**, and you can verify the zips with `SHA256SUMS.txt`.
 
-            ## What's fixed in 1.0.3-rc4
+            ## What's new in 1.0.3
 
-            - Setup and the browser no longer crash with `0xC0000374` (`STATUS_HEAP_CORRUPTION`) while writing the taskbar property store. The shortcut and the live window can both keep the Cavalier icon.
-            - Silent setup refreshes the Desktop shortcut as well as the Start Menu shortcut.
-            - Privacy Shield still loads `background-<version>.js` so Chromium cannot reuse a cached service worker.
+            - The Cavalier King Charles Spaniel icon is on the installer, the Desktop and Start Menu shortcuts, and the Windows 11 taskbar and window.
+            - The installer Welcome screen keeps its buttons inside the window at 100%, 125%, and 150% display scaling.
+            - Extension welcome tabs from Enhancer for YouTube, VeePN, Tampermonkey, and Malwarebytes Browser Guard close on startup.
+            - Control Center and the toolbar popup have About and Check for Updates.
+            - Clear Feed, a distraction-free Facebook feed, is optional and off until you turn it on.
           files: |
             dist/DooglePro-Installer-*-windows-x64.zip
             dist/DooglePro-Portable-*-windows-x64.zip
