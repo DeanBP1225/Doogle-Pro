@@ -237,6 +237,18 @@ impl UpdateJob {
     }
 }
 
+pub fn cache_github_release(
+    layout: &Layout,
+    repo: &str,
+    fetcher: &dyn Fetcher,
+) -> Result<(), String> {
+    let url = crate::releases::github_latest_api(repo)?;
+    let body = fetcher.get_text(&url)?;
+    let release = crate::releases::parse_setup_release(&body)?;
+    let view = github_release_view(env!("CARGO_PKG_VERSION"), &release);
+    write_json(&layout.updates_root().join("github-latest.json"), &view)
+}
+
 pub fn github_release_view(current: &str, release: &crate::releases::SetupRelease) -> Value {
     json!({
         "current_version": current,

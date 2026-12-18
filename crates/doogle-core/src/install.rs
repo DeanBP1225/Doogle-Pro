@@ -227,7 +227,14 @@ impl InstallerFile {
             password_proton: settings.password_proton,
             password_default: settings.password_default.clone(),
             vaultwarden_url: settings.vaultwarden_url.clone(),
-            github_repo: settings.github_repo.clone(),
+            github_repo: {
+                let repo = settings.github_repo.trim();
+                if repo.is_empty() {
+                    crate::settings::DEFAULT_GITHUB_REPO.to_string()
+                } else {
+                    repo.to_string()
+                }
+            },
         }
     }
 
@@ -303,7 +310,14 @@ impl InstallerFile {
             password_proton: truth(values.get("password_proton").map(String::as_str)),
             password_default: values.get("password_default").cloned().unwrap_or_else(|| "builtin".into()),
             vaultwarden_url: values.get("vaultwarden_url").cloned().unwrap_or_default(),
-            github_repo: values.get("github_repo").cloned().unwrap_or_default(),
+            github_repo: {
+                let repo = values.get("github_repo").cloned().unwrap_or_default();
+                if repo.trim().is_empty() {
+                    crate::settings::DEFAULT_GITHUB_REPO.to_string()
+                } else {
+                    repo
+                }
+            },
         })
     }
 }
@@ -568,6 +582,10 @@ mod tests {
         std::fs::write(dir.join("DooglePro.exe"), b"MZ").unwrap();
         assert_eq!(remembered_version(&dir.join("missing"), &dir).as_deref(), Some("1.0.0"));
         assert_eq!(upgrade_banner("1.0.0", "1.0.1"), "Upgrade: v1.0.0 → v1.0.1");
+        let mut older = crate::settings::Settings::default();
+        older.github_repo.clear();
+        let seeded_blank = InstallerFile::from_settings(&older, Path::new(r"C:\DooglePro"));
+        assert_eq!(seeded_blank.github_repo, crate::settings::DEFAULT_GITHUB_REPO);
         assert_eq!(crate::VERSION, "1.0.1");
         assert_eq!(settings.password_default, "proton");
         assert!(settings.password_proton);

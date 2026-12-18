@@ -153,6 +153,13 @@ fn launch(
         };
         let report = updates::check_for_updates(&background_layout, &background_settings, &fetcher);
         append_log(&background_log, &updates::format_update_report(&report));
+        if let Err(err) = updates::cache_github_release(
+            &background_layout,
+            background_settings.github_repo(),
+            &fetcher,
+        ) {
+            append_log(&background_log, &format!("GitHub release check skipped: {err}"));
+        }
     });
 
     let engine_fetcher = match CurlFetcher::detect() {

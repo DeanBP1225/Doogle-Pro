@@ -158,7 +158,7 @@
         <h2>Updates</h2>
         <p class="sub">Set the GitHub repository that publishes Doogle Pro, then check and install from inside the browser. The download is checked against SHA256SUMS when the release includes one, then Doogle Pro Setup opens ready to upgrade.</p>
         <label for="repo">GitHub repository</label>
-        <input id="repo" type="text" placeholder="owner/doogle-browser" spellcheck="false">
+        <input id="repo" type="text" placeholder="DeanBP1225/Doogle-Pro" spellcheck="false">
         <p id="update-summary" class="sub"></p>
         <progress id="update-bar" max="100" value="0" style="width:100%"></progress>
         <p id="update-detail" class="sub"></p>
@@ -367,7 +367,7 @@
       const engineState = update.engine ? update.engine.state : "unknown";
       const appState = update.app ? update.app.state : "unknown";
       document.getElementById("update-summary").textContent = "Engine: " + engineState + ". Doogle Pro update: " + appState + ".";
-      document.getElementById("repo").value = status.github_repo || "";
+      document.getElementById("repo").value = status.github_repo || "DeanBP1225/Doogle-Pro";
       document.getElementById("welcome-guard").checked = status.suppress_extension_welcome !== false;
       const active = (status.themes || []).find(function (theme) { return theme.id === status.theme; });
       applyPalette(active);

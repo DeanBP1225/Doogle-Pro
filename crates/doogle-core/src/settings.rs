@@ -13,6 +13,7 @@ pub const DEFAULT_THEME: &str = "bob-hud-dark";
 pub const DEFAULT_PROFILE: &str = "Default";
 pub const DEFAULT_CHANNEL: &str = "beta";
 pub const SETUP_WIZARD_VERSION: u32 = 2;
+pub const DEFAULT_GITHUB_REPO: &str = "DeanBP1225/Doogle-Pro";
 
 fn default_schema() -> u32 {
     1
@@ -49,8 +50,8 @@ pub struct Settings {
     /// Optional note for a self-hosted Vaultwarden server.
     #[serde(default)]
     pub vaultwarden_url: String,
-    /// GitHub `owner/name` used by the in-browser updater. Empty until set.
-    #[serde(default)]
+    /// GitHub `owner/name` used by the in-browser updater.
+    #[serde(default = "default_github_repo")]
     pub github_repo: String,
     /// Close unsolicited extension welcome tabs during the first seconds of startup.
     #[serde(default = "default_true")]
@@ -119,6 +120,9 @@ fn default_password() -> String {
 fn default_fallback() -> String {
     "duckduckgo".into()
 }
+fn default_github_repo() -> String {
+    DEFAULT_GITHUB_REPO.to_string()
+}
 fn default_memory() -> String {
     "balanced".into()
 }
@@ -140,7 +144,7 @@ impl Default for Settings {
             search_engine: String::new(),
             searxng_fallback: default_fallback(),
             vaultwarden_url: String::new(),
-            github_repo: String::new(),
+            github_repo: default_github_repo(),
             suppress_extension_welcome: true,
             download_dir: String::new(),
             ask_where_to_save: false,
@@ -182,11 +186,25 @@ impl Settings {
         if !value.is_object() {
             return Err("settings file must be a JSON object".into());
         }
-        serde_json::from_value(value).map_err(|err| format!("settings file is not valid: {err}"))
+        let mut settings: Self = serde_json::from_value(value)
+            .map_err(|err| format!("settings file is not valid: {err}"))?;
+        if settings.github_repo.trim().is_empty() {
+            settings.github_repo = default_github_repo();
+        }
+        Ok(settings)
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
         write_json(path, self)
+    }
+
+    pub fn github_repo(&self) -> &str {
+        let repo = self.github_repo.trim();
+        if repo.is_empty() {
+            DEFAULT_GITHUB_REPO
+        } else {
+            repo
+        }
     }
 
     pub fn loopback_port(&self) -> u16 {
@@ -236,6 +254,7 @@ mod tests {
         assert!(!settings.onboarding_complete);
         assert!(needs_finish_setup(&settings));
         assert_eq!(settings.password_default, "builtin");
+        assert_eq!(settings.github_repo, DEFAULT_GITHUB_REPO);
         assert_eq!(settings.memory_saver, "balanced");
         assert!(!format!("{settings:?}").contains("192.168."));
     }
@@ -257,6 +276,14 @@ mod tests {
         let again = Settings::load(&path).unwrap();
         assert_eq!(again.searxng_url, "https://search.example");
         assert_eq!(again.schema, 1);
+        assert_eq!(again.github_repo, DEFAULT_GITHUB_REPO);
+        fs::write(&path, r#"{"github_repo":""}"#).unwrap();
+        assert_eq!(
+            Settings::load(&path).unwrap().github_repo,
+            DEFAULT_GITHUB_REPO
+        );
+        fs::write(&path, r#"{"github_repo":"example/fork"}"#).unwrap();
+        assert_eq!(Settings::load(&path).unwrap().github_repo, "example/fork");
     }
 
     #[test]

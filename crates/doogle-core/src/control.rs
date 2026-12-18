@@ -350,7 +350,7 @@ impl ControlCenter {
                 "public_default": "https://duckduckgo.com/?q={searchTerms}"
             },
             "vaultwarden_url": self.settings.vaultwarden_url,
-            "github_repo": self.settings.github_repo,
+            "github_repo": self.settings.github_repo(),
             "suppress_extension_welcome": self.settings.suppress_extension_welcome,
             "browsers": detect_browsers_json(),
             "theme": self.settings.theme,
@@ -422,13 +422,17 @@ impl ControlCenter {
             self.settings.vaultwarden_url = url.trim().to_string();
         }
         if let Some(repo) = body.get("github_repo").and_then(Value::as_str) {
-            if !repo.trim().is_empty() && crate::releases::github_latest_api(repo).is_err() {
+            let repo = repo.trim();
+            if repo.is_empty() {
+                self.settings.github_repo = crate::settings::DEFAULT_GITHUB_REPO.to_string();
+            } else if crate::releases::github_latest_api(repo).is_err() {
                 return Response::json(
                     400,
                     json!({"ok": false, "error": "GitHub repository must look like owner/name"}),
                 );
+            } else {
+                self.settings.github_repo = repo.to_string();
             }
-            self.settings.github_repo = repo.trim().to_string();
         }
         if let Some(value) = body.get("suppress_extension_welcome").and_then(Value::as_bool) {
             self.settings.suppress_extension_welcome = value;
@@ -684,7 +688,7 @@ impl ControlCenter {
         let summary = updates::format_update_report(&report);
         self.last_report = Some(report);
         let mut body = json!({"ok": true, "summary": summary, "current_version": VERSION, "update_available": false});
-        let repo = self.settings.github_repo.trim().to_string();
+        let repo = self.settings.github_repo().to_string();
         if !repo.is_empty() {
             match crate::releases::github_latest_api(&repo)
                 .and_then(|url| self.fetcher.get_text(&url))
@@ -713,7 +717,7 @@ impl ControlCenter {
     }
 
     fn post_install(&mut self) -> Response {
-        let repo = self.settings.github_repo.trim().to_string();
+        let repo = self.settings.github_repo().to_string();
         if repo.is_empty() {
             return Response::json(
                 400,

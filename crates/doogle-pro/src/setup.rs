@@ -86,7 +86,7 @@ pub(crate) fn default_request() -> doogle_core::install::InstallRequest {
         searxng_url: String::new(),
         searxng_fallback: "duckduckgo".into(),
         vaultwarden_url: String::new(),
-        github_repo: String::new(),
+        github_repo: doogle_core::settings::DEFAULT_GITHUB_REPO.into(),
         password_builtin: true,
         password_bitwarden: false,
         password_proton: false,

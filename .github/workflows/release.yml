@@ -4,6 +4,15 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish, for example v1.0.1. Leave empty to use the Cargo.toml version."
+        required: false
+        type: string
+
+permissions:
+  contents: write
 
 jobs:
   windows:
@@ -14,6 +23,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Choose the release version
+        id: version
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.tag }}".Trim()
+          if (-not $tag -and "${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}"
+          }
+          if (-not $tag) {
+            $match = Select-String -Path Cargo.toml -Pattern 'version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"' | Select-Object -First 1
+            if (-not $match) { throw "Cargo.toml has no version" }
+            $tag = "v" + $match.Matches[0].Groups[1].Value
+          }
+          if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+') {
+            throw "Release tag must look like v1.0.1 (got $tag)"
+          }
+          $version = $tag.Substring(1)
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Output "Publishing $tag"
       - name: Test
         run: cargo test --workspace
       - name: Build Doogle Pro and the setup wizard
@@ -21,12 +50,18 @@ jobs:
         run: |
           cargo build --release -p doogle-pro --bin DooglePro
           $payload = Join-Path (Get-Location) "target\release\DooglePro.exe"
+          if (-not (Test-Path $payload)) { throw "DooglePro.exe was not built" }
           $env:DOOGLE_PRO_PAYLOAD = $payload
           cargo build --release -p doogle-pro --bin DoogleProSetup
+          $setup = Join-Path (Get-Location) "target\release\DoogleProSetup.exe"
+          if (-not (Test-Path $setup)) { throw "DoogleProSetup.exe was not built" }
+          if ((Get-Item $setup).Length -le (Get-Item $payload).Length) {
+            throw "DoogleProSetup.exe does not contain the DooglePro.exe payload"
+          }
       - name: Package the Windows zips and checksums
         shell: pwsh
         run: |
-          $version = "${{ github.ref_name }}".TrimStart("v")
+          $version = "${{ steps.version.outputs.version }}"
           New-Item -ItemType Directory -Path dist | Out-Null
           $portableStage = Join-Path dist "DooglePro"
           New-Item -ItemType Directory -Path $portableStage, (Join-Path $portableStage "assets"), (Join-Path $portableStage "scripts") | Out-Null
@@ -49,8 +84,10 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Doogle Pro ${{ steps.version.outputs.version }}
+          generate_release_notes: true
           files: |
             dist/DooglePro-*-windows-x64.zip
             dist/DoogleProSetup-*-windows-x64.zip
             dist/SHA256SUMS.txt
-          generate_release_notes: true
