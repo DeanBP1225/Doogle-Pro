@@ -1426,7 +1426,7 @@ mod tests {
         assert!(html.contains("data:image/png;base64,"));
         assert!(html.contains("default-src 'none'"));
         assert!(html.contains("No Google services"));
-        assert!(text.contains("1.0.3-rc2"));
+        assert!(text.contains("1.0.3-rc3"));
         let welcome = center.handle(&request("GET", "/welcome", None, ""), true);
         let welcome_html = String::from_utf8(welcome.body).unwrap();
         assert!(welcome_html.contains("Pick your theme"));
@@ -1443,7 +1443,7 @@ mod tests {
         assert!(launcher_banner(47331).contains("DuckDuckGo"));
         assert!(!launcher_banner(47331).contains("Leave this window open"));
         assert!(launcher_banner(47331).contains("background"));
-        assert!(launcher_banner(47331).contains("1.0.3-rc2"));
+        assert!(launcher_banner(47331).contains("1.0.3-rc3"));
         assert!(host_is_loopback("127.0.0.1:47331"));
         assert!(!host_is_loopback("example.com"));
     }

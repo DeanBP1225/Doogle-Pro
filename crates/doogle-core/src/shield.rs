@@ -308,9 +308,23 @@ pub fn permanent_pin_startup_urls(pins: &[String]) -> Vec<String> {
     urls
 }
 
+pub fn service_worker_name(version: &str) -> String {
+    let version = version.trim().trim_start_matches('v');
+    format!("background-{version}.js")
+}
+
 pub fn write_extension(dir: &Path, port: u16) -> Result<PathBuf, String> {
     let version = crate::VERSION;
+    let worker = service_worker_name(version);
     fs::create_dir_all(dir).map_err(|err| err.to_string())?;
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with("background") && name.ends_with(".js") && name != worker {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
     write_json(
         &dir.join("manifest.json"),
         &json!({
@@ -321,7 +335,7 @@ pub fn write_extension(dir: &Path, port: u16) -> Result<PathBuf, String> {
             "description": "Rejects cookie banners, clears leftover site data, and restores permanently pinned tabs.",
             "permissions": ["cookies", "tabs", "storage", "alarms", "browsingData", "scripting"],
             "host_permissions": ["<all_urls>", "http://127.0.0.1/*"],
-            "background": {"service_worker": "background.js"},
+            "background": {"service_worker": worker.as_str()},
             "action": {"default_popup": "popup.html", "default_title": "Doogle Pro Privacy Shield"},
             "chrome_url_overrides": {"newtab": "newtab.html"},
             "content_scripts": [{
@@ -381,7 +395,7 @@ setTimeout(later, 2200);
     )
     .map_err(|err| err.to_string())?;
     fs::write(
-        dir.join("background.js"),
+        dir.join(&worker),
         format!(
             r#"const port = {port};
 const grace = 8000;
@@ -442,7 +456,12 @@ async function writeSlots(slots) {{
   await chrome.storage.session.set({{pinSlots: slots}});
 }}
 async function restorePins() {{
-  const wanted = await pins();
+  let wanted;
+  try {{
+    wanted = await pins();
+  }} catch (err) {{
+    return;
+  }}
   const tabs = await chrome.tabs.query({{}});
   const slots = await readSlots();
   const next = {{}};
@@ -922,7 +941,8 @@ mod tests {
         assert!(newtab.contains("/search?q="));
         assert!(newtab.contains("data:image/png;base64,"));
         assert!(newtab.contains(crate::VERSION));
-        let background = fs::read_to_string(written.join("background.js")).unwrap();
+        let worker_name = service_worker_name(crate::VERSION);
+        let background = fs::read_to_string(written.join(&worker_name)).unwrap();
         assert!(background.contains("pinned: true"));
         assert!(background.contains("8000"));
         assert!(background.contains("sweepWelcome"));
@@ -935,6 +955,16 @@ mod tests {
         let numeric = manifest_value["version"].as_str().unwrap();
         assert_eq!(numeric, crate::version::chromium_extension_version(crate::VERSION));
         assert_eq!(manifest_value["version_name"].as_str(), Some(crate::VERSION));
+        let worker = service_worker_name(crate::VERSION);
+        assert_eq!(worker, format!("background-{}.js", crate::VERSION));
+        assert_eq!(service_worker_name("1.0.3-rc3"), "background-1.0.3-rc3.js");
+        assert_eq!(
+            manifest_value["background"]["service_worker"].as_str(),
+            Some(worker.as_str())
+        );
+        assert!(written.join(&worker).is_file());
+        assert!(!written.join("background.js").exists());
+        assert!(background.contains("catch (err)"));
         assert!(numeric.split('.').all(|part| part.chars().all(|ch| ch.is_ascii_digit())));
         assert_ne!(numeric, "1.0.0");
         let popup = fs::read_to_string(written.join("popup.html")).unwrap();

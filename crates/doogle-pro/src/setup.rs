@@ -398,7 +398,13 @@ fn write_shortcut(spec: &doogle_core::install::ShortcutSpec) -> Result<(), Strin
         file.Save(PCWSTR(lnk.as_ptr()), true)
             .map_err(|err| err.to_string())?;
         if let Ok(store) = link.cast::<windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore>() {
-            if doogle_core::winicon::stamp_store(&store, &spec.target.display().to_string()).is_ok() {
+            if doogle_core::winicon::stamp_store(
+                &store,
+                &spec.target.display().to_string(),
+                &spec.icon.display().to_string(),
+            )
+            .is_ok()
+            {
                 let _ = file.Save(PCWSTR(lnk.as_ptr()), true);
             }
         }

@@ -32,6 +32,20 @@ pub fn relaunch_icon_resource(exe: &Path) -> String {
     format!("{},0", exe.display())
 }
 
+/// Fast polls catch the first Chromium window; later polls keep the icon after
+/// Chromium repaints the taskbar button.
+pub fn taskbar_icon_poll_ms(elapsed_ms: u128) -> u64 {
+    if elapsed_ms < 10_000 {
+        400
+    } else {
+        1500
+    }
+}
+
+pub fn is_browser_window_class(class_name: &str) -> bool {
+    class_name.eq_ignore_ascii_case("Chrome_WidgetWin_1")
+}
+
 pub fn windows_application_manifest() -> String {
     r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
@@ -595,7 +609,11 @@ mod tests {
         assert_eq!(entry.key, UNINSTALL_KEY);
         assert!(entry.uninstall_string.contains("DoogleProSetup.exe"));
         assert!(entry.uninstall_string.contains("--uninstall"));
-        assert_eq!(entry.display_version, "1.0.3-rc2");
+        assert_eq!(entry.display_version, "1.0.3-rc3");
+        assert_eq!(taskbar_icon_poll_ms(0), 400);
+        assert_eq!(taskbar_icon_poll_ms(9_000), 400);
+        assert_eq!(taskbar_icon_poll_ms(10_000), 1500);
+        assert!(is_browser_window_class("Chrome_WidgetWin_1"));
         assert_eq!(APP_USER_MODEL_ID, "DooglePro.Browser");
         assert_eq!(APP_USER_MODEL_FMTID, "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}");
         assert_eq!(PID_RELAUNCH_COMMAND, 2);
@@ -679,12 +697,12 @@ mod tests {
         assert_eq!(upgrade.github_repo, "dean-8gr2w/doogle-browser");
         std::fs::write(dir.join("DooglePro.exe"), b"MZ").unwrap();
         assert_eq!(remembered_version(&dir.join("missing"), &dir).as_deref(), Some("1.0.0"));
-        assert_eq!(upgrade_banner("1.0.3-rc1", "1.0.3-rc2"), "Upgrade: v1.0.3-rc1 → v1.0.3-rc2");
+        assert_eq!(upgrade_banner("1.0.3-rc2", "1.0.3-rc3"), "Upgrade: v1.0.3-rc2 → v1.0.3-rc3");
         let mut older = crate::settings::Settings::default();
         older.github_repo.clear();
         let seeded_blank = InstallerFile::from_settings(&older, Path::new(r"C:\DooglePro"));
         assert_eq!(seeded_blank.github_repo, crate::settings::DEFAULT_GITHUB_REPO);
-        assert_eq!(crate::VERSION, "1.0.3-rc2");
+        assert_eq!(crate::VERSION, "1.0.3-rc3");
         assert!(!settings.clear_feed);
         assert_eq!(settings.password_default, "proton");
         assert!(settings.password_proton);

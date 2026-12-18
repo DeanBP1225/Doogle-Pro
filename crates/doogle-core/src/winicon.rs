@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::core::{BOOL, GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HINSTANCE, HWND, LPARAM, PROPERTYKEY, WPARAM};
@@ -22,12 +22,14 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Shell::ExtractIconExW;
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetSystemMetrics, GetWindowThreadProcessId, IsWindowVisible, LoadImageW,
-    SendMessageW, HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_LOADFROMFILE, SM_CXICON, SM_CXSMICON,
-    WM_SETICON,
+    EnumWindows, GetClassNameW, GetSystemMetrics, GetWindowThreadProcessId, IsWindowVisible,
+    LoadImageW, SendMessageW, HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_LOADFROMFILE, SM_CXICON,
+    SM_CXSMICON, WM_SETICON,
 };
 
 struct Watch {
@@ -53,26 +55,31 @@ pub fn total_physical_bytes() -> Option<u64> {
     }
 }
 
+pub fn set_app_user_model_id() {
+    let wide = to_wide_str(crate::install::APP_USER_MODEL_ID);
+    unsafe {
+        let _ = SetCurrentProcessExplicitAppUserModelID(PCWSTR(wide.as_ptr()));
+    }
+}
+
 pub fn paint_browser_icons(
     stop: Arc<AtomicBool>,
     browser_pid: u32,
     engine_dir: PathBuf,
     icon_path: PathBuf,
 ) {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+    set_app_user_model_id();
     let wide = to_wide(&icon_path);
     let (embedded_big, embedded_small) = load_embedded_icons();
     let big_size = unsafe { GetSystemMetrics(SM_CXICON).max(32) };
     let small_size = unsafe { GetSystemMetrics(SM_CXSMICON).max(16) };
-    let big = if embedded_big != 0 {
-        embedded_big
-    } else {
-        load_icon(&wide, big_size)
-    };
-    let small = if embedded_small != 0 {
-        embedded_small
-    } else {
-        load_icon(&wide, small_size)
-    };
+    let file_big = load_icon(&wide, big_size);
+    let file_small = load_icon(&wide, small_size);
+    let big = if file_big != 0 { file_big } else { embedded_big };
+    let small = if file_small != 0 { file_small } else { embedded_small };
     let slot = WATCH.get_or_init(|| Mutex::new(None));
     if let Ok(mut guard) = slot.lock() {
         *guard = Some(Watch {
@@ -86,11 +93,13 @@ pub fn paint_browser_icons(
             small,
         });
     }
+    let started = Instant::now();
     while !stop.load(Ordering::Relaxed) {
         unsafe {
             let _ = EnumWindows(Some(enum_window), LPARAM(0));
         }
-        thread::sleep(Duration::from_millis(400));
+        let wait = crate::install::taskbar_icon_poll_ms(started.elapsed().as_millis());
+        thread::sleep(Duration::from_millis(wait));
     }
 }
 
@@ -161,6 +170,21 @@ fn load_icon(wide: &[u16], size: i32) -> isize {
     }
 }
 
+fn to_wide_str(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn window_class(hwnd: HWND) -> String {
+    unsafe {
+        let mut buffer = [0u16; 128];
+        let len = GetClassNameW(hwnd, &mut buffer);
+        if len <= 0 {
+            return String::new();
+        }
+        String::from_utf16_lossy(&buffer[..len as usize])
+    }
+}
+
 fn to_wide(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
@@ -192,6 +216,10 @@ unsafe extern "system" fn enum_window(hwnd: HWND, _: LPARAM) -> BOOL {
     if !matches_browser(pid, browser_pid, &engine) {
         return BOOL(1);
     }
+    let class = window_class(hwnd);
+    if !class.is_empty() && !crate::install::is_browser_window_class(&class) {
+        return BOOL(1);
+    }
     if big != 0 {
         let _ = SendMessageW(
             hwnd,
@@ -208,22 +236,26 @@ unsafe extern "system" fn enum_window(hwnd: HWND, _: LPARAM) -> BOOL {
             Some(LPARAM(small)),
         );
     }
-    let _ = icon;
     if let Ok(store) = SHGetPropertyStoreForWindow::<IPropertyStore>(hwnd) {
-        let _ = stamp_store(&store, &launcher);
+        let _ = stamp_store(&store, &launcher, &icon);
     }
     BOOL(1)
 }
 
-pub fn stamp_store(store: &IPropertyStore, launcher: &str) -> Result<(), String> {
+pub fn stamp_store(store: &IPropertyStore, launcher: &str, icon: &str) -> Result<(), String> {
     if launcher.is_empty() {
         return Ok(());
     }
     let exe = std::path::Path::new(launcher);
+    let icon_path = if icon.is_empty() { launcher } else { icon };
     set_string(store, crate::install::PID_APP_USER_MODEL_ID, crate::install::APP_USER_MODEL_ID)?;
     set_string(store, crate::install::PID_RELAUNCH_COMMAND, &crate::install::relaunch_command(exe))?;
     set_string(store, crate::install::PID_RELAUNCH_DISPLAY_NAME, crate::install::relaunch_display_name())?;
-    set_string(store, crate::install::PID_RELAUNCH_ICON, &crate::install::relaunch_icon_resource(exe))?;
+    set_string(
+        store,
+        crate::install::PID_RELAUNCH_ICON,
+        &crate::install::relaunch_icon_resource(std::path::Path::new(icon_path)),
+    )?;
     unsafe { store.Commit().map_err(|err| err.to_string()) }
 }
 

@@ -238,7 +238,13 @@ fn launch(
         let stop = shutdown.clone();
         let pid = browser.id();
         let engine = layout.engine_root().join("current");
-        let icon = layout.root.join("doogle.ico");
+        let versioned = crate::install::versioned_icon_path(&layout.root, VERSION);
+        let icon = if versioned.is_file() {
+            versioned
+        } else {
+            layout.root.join("doogle.ico")
+        };
+        crate::winicon::set_app_user_model_id();
         thread::spawn(move || crate::winicon::paint_browser_icons(stop, pid, engine, icon));
     }
     match browser.wait() {
@@ -454,7 +460,22 @@ pub fn build_launch_plan(
     if settings.clear_feed {
         let _ = crate::clearfeed::install(&layout.extensions_root().join("clear-feed"));
     }
-    let _ = fs::write(layout.root.join("doogle.ico"), crate::icon::build_ico());
+    let icon_bytes = crate::icon::build_ico();
+    let versioned_icon = crate::install::versioned_icon_path(&layout.root, VERSION);
+    let current_name = versioned_icon
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    if let Ok(entries) = fs::read_dir(&layout.root) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if crate::install::is_stale_versioned_icon(&name, current_name) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+    let _ = fs::write(&versioned_icon, &icon_bytes);
+    let _ = fs::write(layout.root.join("doogle.ico"), &icon_bytes);
     let chrome = engine::current_chrome(&layout.engine_root())
         .ok_or_else(|| "Ungoogled Chromium is not installed yet".to_string())?;
     let profile = sanitize_profile_name(&settings.profile_directory)?;
