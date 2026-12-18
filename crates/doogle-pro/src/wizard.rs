@@ -52,6 +52,7 @@ const WM_DONE: u32 = 0x8000 + 21;
 
 const ID_BACK: i32 = 1001;
 const ID_NEXT: i32 = 1002;
+const ID_QUICK: i32 = 1004;
 const ID_CANCEL: i32 = 1003;
 const ID_PATH: i32 = 1101;
 const ID_BROWSE: i32 = 1102;
@@ -251,10 +252,16 @@ unsafe fn build(hwnd: HWND) {
     );
     let request = default_request();
     let detected = detected_ids();
-    let badge = if UPGRADE.load(std::sync::atomic::Ordering::Relaxed) || request.root.exists() {
-        "Upgrade existing install"
-    } else {
-        "Fresh Install"
+    let data = std::env::var("APPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default()
+        .join("DooglePro");
+    let badge = match doogle_core::install::remembered_version(&data, &request.root) {
+        Some(version) if version != doogle_core::VERSION => {
+            doogle_core::install::upgrade_banner(&version, doogle_core::VERSION)
+        }
+        Some(_) => "Upgrade existing install".into(),
+        None => "Fresh Install".into(),
     };
     *STATE.lock().unwrap() = Some(State {
         step: 0,
@@ -265,7 +272,7 @@ unsafe fn build(hwnd: HWND) {
         summary: String::new(),
         exe: String::new(),
         failed: false,
-        badge: badge.to_string(),
+        badge: badge.clone(),
         header: CreateSolidBrush(COLORREF(0x002A170F)),
         card: CreateSolidBrush(COLORREF(0x00332016)),
         accent: CreateSolidBrush(COLORREF(0x00F8BD38)),
@@ -277,13 +284,16 @@ unsafe fn build(hwnd: HWND) {
         instance,
         dpi,
         ID_TAG,
-        "Version 1.0.0     Zero Google  ·  Zero Microsoft  ·  Local-First",
+        &format!(
+            "Version {}     Zero Google  ·  Zero Microsoft  ·  Local-First",
+            doogle_core::VERSION
+        ),
         78,
         48,
         600,
         22,
     );
-    label(hwnd, instance, dpi, ID_BADGE, badge, 78, 74, 320, 22);
+    label(hwnd, instance, dpi, ID_BADGE, &badge, 78, 74, 420, 22);
     label(
         hwnd,
         instance,
@@ -330,7 +340,7 @@ unsafe fn build(hwnd: HWND) {
             308 + row * 22,
             240,
             22,
-            true,
+            request.browsers.iter().any(|item| item == *key),
         );
     }
     let running = crate::running_image_names();
@@ -343,7 +353,18 @@ unsafe fn build(hwnd: HWND) {
             close_names.join(", ")
         )
     };
-    check(hwnd, instance, dpi, ID_CLOSE, &close_label, 28, 400, 700, 22, !close_names.is_empty());
+    check(
+        hwnd,
+        instance,
+        dpi,
+        ID_CLOSE,
+        &close_label,
+        28,
+        400,
+        700,
+        22,
+        request.close_browsers || !close_names.is_empty(),
+    );
     check(
         hwnd,
         instance,
@@ -363,27 +384,39 @@ unsafe fn build(hwnd: HWND) {
     add_combo(hwnd, ID_SEARCH, "Doogle SearXNG");
     add_combo(hwnd, ID_SEARCH, "Startpage");
     add_combo(hwnd, ID_SEARCH, "Mojeek");
+    select_combo(hwnd, ID_SEARCH, search_index(&request.search_engine));
     label(hwnd, instance, dpi, 1405, "SearXNG address", 360, 452, 200, 20);
-    edit(hwnd, instance, dpi, ID_SEARX, "", 360, 472, 360, 26);
+    edit(hwnd, instance, dpi, ID_SEARX, &request.searxng_url, 360, 472, 360, 26);
     combo(hwnd, instance, dpi, ID_FALLBACK, 360, 504, 220, 80);
     add_combo(hwnd, ID_FALLBACK, "Fallback: DuckDuckGo");
     add_combo(hwnd, ID_FALLBACK, "Fallback: Brave Search");
+    select_combo(hwnd, ID_FALLBACK, if request.searxng_fallback == "brave" { 1 } else { 0 });
     label(hwnd, instance, dpi, 1402, "Password managers", 28, 540, 240, 20);
-    check(hwnd, instance, dpi, ID_BUILTIN, "Doogle Built-in (Windows PIN)", 28, 562, 280, 22, true);
-    check(hwnd, instance, dpi, ID_BITWARDEN, "Bitwarden / Vaultwarden", 320, 562, 260, 22, false);
-    check(hwnd, instance, dpi, ID_PROTON, "Proton Pass", 28, 584, 240, 22, false);
+    check(hwnd, instance, dpi, ID_BUILTIN, "Doogle Built-in (Windows PIN)", 28, 562, 280, 22, request.password_builtin);
+    check(hwnd, instance, dpi, ID_BITWARDEN, "Bitwarden / Vaultwarden", 320, 562, 260, 22, request.password_bitwarden);
+    check(hwnd, instance, dpi, ID_PROTON, "Proton Pass", 28, 584, 240, 22, request.password_proton);
     label(hwnd, instance, dpi, 1407, "Vaultwarden URL", 28, 612, 200, 18);
-    edit(hwnd, instance, dpi, ID_VAULT, "", 180, 608, 320, 26);
+    edit(hwnd, instance, dpi, ID_VAULT, &request.vaultwarden_url, 180, 608, 320, 26);
     label(hwnd, instance, dpi, 1403, "Default password manager", 28, 644, 220, 20);
     combo(hwnd, instance, dpi, ID_DEFAULT, 260, 640, 280, 120);
     add_combo(hwnd, ID_DEFAULT, "Doogle Built-in");
     add_combo(hwnd, ID_DEFAULT, "Bitwarden / Vaultwarden");
     add_combo(hwnd, ID_DEFAULT, "Proton Pass");
+    select_combo(
+        hwnd,
+        ID_DEFAULT,
+        match request.password_default.as_str() {
+            "bitwarden" => 1,
+            "proton" => 2,
+            _ => 0,
+        },
+    );
     progress(hwnd, instance, dpi);
     label(hwnd, instance, dpi, ID_STATUS, "Preparing", 28, 236, 660, 24);
     listbox(hwnd, instance, dpi, ID_LOG, 28, 268, 660, 240);
     label(hwnd, instance, dpi, ID_SUMMARY, "", 28, 150, 660, 230);
     check(hwnd, instance, dpi, ID_LAUNCH, "Launch Doogle Pro now", 28, 400, 320, 24, true);
+    button(hwnd, instance, dpi, ID_QUICK, "Quick Upgrade (use saved settings)", 28, 210, 340, 36);
     button(hwnd, instance, dpi, ID_BACK, "Back", 380, 790, 100, 32);
     button(hwnd, instance, dpi, ID_NEXT, "Next", 490, 790, 100, 32);
     button(hwnd, instance, dpi, ID_CANCEL, "Cancel", 600, 790, 100, 32);
@@ -394,6 +427,9 @@ unsafe fn build(hwnd: HWND) {
         }
     }
     show_step(hwnd, 0);
+    if UPGRADE.load(std::sync::atomic::Ordering::Relaxed) && upgrading_badge() {
+        begin_install(hwnd, read_request(hwnd));
+    }
 }
 
 fn detected_ids() -> Vec<String> {
@@ -410,7 +446,7 @@ unsafe fn draw_button(lparam: LPARAM) {
     let mut buffer = vec![0u16; 160];
     let len = GetWindowTextW(draw.hwndItem, &mut buffer).max(0) as usize;
     let label = String::from_utf16_lossy(&buffer[..len.min(buffer.len())]);
-    let primary = draw.CtlID as i32 == ID_NEXT;
+    let primary = draw.CtlID as i32 == ID_NEXT || draw.CtlID as i32 == ID_QUICK;
     let pressed = draw.itemState.0 & ODS_SELECTED.0 != 0;
     let fill = if primary {
         if pressed { COLORREF(0x00EED322) } else { COLORREF(0x00F8BD38) }
@@ -458,10 +494,14 @@ unsafe fn paint_header(hwnd: HWND) {
     let _ = SetTextColor(dc, COLORREF(0x00F0E8E2));
     text_at(dc, dpi, 78, 16, 360, 28, "Doogle Pro");
     let _ = SetTextColor(dc, COLORREF(0x00B8A394));
-    text_at(dc, dpi, 78, 44, 560, 20, "Version 1.0.0    Zero Google  ·  Zero Microsoft  ·  Local-First");
+    let version_line = format!(
+        "Version {}    Zero Google  ·  Zero Microsoft  ·  Local-First",
+        doogle_core::VERSION
+    );
+    text_at(dc, dpi, 78, 44, 640, 20, &version_line);
     let badge = STATE.lock().ok().and_then(|g| g.as_ref().map(|s| s.badge.clone())).unwrap_or_default();
     let _ = SetTextColor(dc, COLORREF(0x00EED322));
-    text_at(dc, dpi, 78, 66, 320, 20, &badge);
+    text_at(dc, dpi, 78, 66, 560, 20, &badge);
     let steps = ["1  Welcome", "2  Import & Options", "3  Installing", "4  Ready"];
     for (index, label) in steps.iter().enumerate() {
         if index as i32 == step {
@@ -529,8 +569,13 @@ fn show_step(hwnd: HWND, step: i32) {
             let _ = EnableWindow(back, step == 1);
             let _ = ShowWindow(back, if step == 0 || step == 1 { SW_SHOW } else { SW_HIDE });
         }
+        let upgrading = upgrading_badge();
+        if let Ok(quick) = GetDlgItem(Some(hwnd), ID_QUICK) {
+            let _ = ShowWindow(quick, if step == 0 && upgrading { SW_SHOW } else { SW_HIDE });
+        }
         if let Ok(next) = GetDlgItem(Some(hwnd), ID_NEXT) {
             let caption = match step {
+                0 if upgrading => "Customize Options...",
                 1 => "Install",
                 3 => "Finish",
                 _ => "Next",
@@ -562,6 +607,7 @@ unsafe fn on_command(hwnd: HWND, id: i32) {
         }
         ID_BACK => show_step(hwnd, 0),
         ID_BROWSE => browse(hwnd),
+        ID_QUICK => begin_install(hwnd, read_request(hwnd)),
         ID_NEXT => advance(hwnd),
         _ => {}
     }
@@ -574,45 +620,7 @@ unsafe fn advance(hwnd: HWND) {
         return;
     }
     if step == 1 {
-        let request = read_request(hwnd);
-        show_step(hwnd, 2);
-        if let Ok(mut guard) = STATE.lock() {
-            if let Some(state) = guard.as_mut() {
-                state.busy = true;
-                state.log.clear();
-                state.failed = false;
-            }
-        }
-        let ui = hwnd.0 as isize;
-        std::thread::spawn(move || {
-            let result = perform_install(&request, |percent, text| {
-                if let Ok(mut guard) = STATE.lock() {
-                    if let Some(state) = guard.as_mut() {
-                        state.percent = percent;
-                        state.status = text.to_string();
-                        state.log.push(format!("{percent:>3}%  {text}"));
-                    }
-                }
-                let _ = PostMessageW(Some(HWND(ui as *mut _)), WM_PROGRESS, WPARAM(0), LPARAM(0));
-            });
-            if let Ok(mut guard) = STATE.lock() {
-                if let Some(state) = guard.as_mut() {
-                    state.busy = false;
-                    match result {
-                        Ok(summary) => {
-                            state.summary = summary.text;
-                            state.exe = summary.exe.display().to_string();
-                            state.failed = false;
-                        }
-                        Err(err) => {
-                            state.summary = err;
-                            state.failed = true;
-                        }
-                    }
-                }
-            }
-            let _ = PostMessageW(Some(HWND(ui as *mut _)), WM_DONE, WPARAM(0), LPARAM(0));
-        });
+        begin_install(hwnd, read_request(hwnd));
         return;
     }
     if step == 3 {
@@ -626,6 +634,71 @@ unsafe fn advance(hwnd: HWND) {
             let _ = std::process::Command::new(exe).spawn();
         }
         let _ = DestroyWindow(hwnd);
+    }
+}
+
+unsafe fn begin_install(hwnd: HWND, request: doogle_core::install::InstallRequest) {
+    show_step(hwnd, 2);
+    if let Ok(mut guard) = STATE.lock() {
+        if let Some(state) = guard.as_mut() {
+            state.busy = true;
+            state.log.clear();
+            state.failed = false;
+        }
+    }
+    let ui = hwnd.0 as isize;
+    std::thread::spawn(move || {
+        let result = perform_install(&request, |percent, text| {
+            if let Ok(mut guard) = STATE.lock() {
+                if let Some(state) = guard.as_mut() {
+                    state.percent = percent;
+                    state.status = text.to_string();
+                    state.log.push(format!("{percent:>3}%  {text}"));
+                }
+            }
+            let _ = PostMessageW(Some(HWND(ui as *mut _)), WM_PROGRESS, WPARAM(0), LPARAM(0));
+        });
+        if let Ok(mut guard) = STATE.lock() {
+            if let Some(state) = guard.as_mut() {
+                state.busy = false;
+                match result {
+                    Ok(summary) => {
+                        state.summary = summary.text;
+                        state.exe = summary.exe.display().to_string();
+                        state.failed = false;
+                    }
+                    Err(err) => {
+                        state.summary = err;
+                        state.failed = true;
+                    }
+                }
+            }
+        }
+        let _ = PostMessageW(Some(HWND(ui as *mut _)), WM_DONE, WPARAM(0), LPARAM(0));
+    });
+}
+
+fn upgrading_badge() -> bool {
+    STATE
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|state| state.badge.starts_with("Upgrade")))
+        .unwrap_or(false)
+}
+
+fn search_index(engine: &str) -> usize {
+    match engine {
+        "brave" => 1,
+        "searxng" => 2,
+        "startpage" => 3,
+        "mojeek" => 4,
+        _ => 0,
+    }
+}
+
+unsafe fn select_combo(parent: HWND, id: i32, index: usize) {
+    if let Ok(combo) = GetDlgItem(Some(parent), id) {
+        let _ = SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(index)), Some(LPARAM(0)));
     }
 }
 
@@ -889,7 +962,7 @@ unsafe fn apply_font(hwnd: HWND) {
         ID_BRAVE, ID_CHROME, ID_EDGE, ID_VIVALDI, ID_OPERA, ID_OPERAGX, ID_FIREFOX, ID_LIBREWOLF,
         ID_CLOSE, ID_RESET, 1401, ID_SEARCH, 1405, ID_SEARX, ID_FALLBACK, 1402, ID_BUILTIN, ID_BITWARDEN,
         ID_PROTON, 1406, 1407, ID_VAULT, 1403, ID_DEFAULT, ID_STATUS, ID_LOG, ID_SUMMARY, ID_LAUNCH,
-        ID_BACK, ID_NEXT, ID_CANCEL,
+        ID_QUICK, ID_BACK, ID_NEXT, ID_CANCEL,
     ];
     for id in ids {
         if let Ok(child) = GetDlgItem(Some(hwnd), id) {

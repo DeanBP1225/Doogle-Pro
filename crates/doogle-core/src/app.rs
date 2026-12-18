@@ -185,11 +185,17 @@ fn launch(
         launch_settings.setup_wizard_version,
         port,
     );
-    for pin in crate::shield::permanent_pin_startup_urls(&center_settings(&center).permanent_pins) {
-        if !urls.iter().any(|url| url == &pin) {
-            urls.push(pin);
-        }
-    }
+    let launch_settings = center_settings(&center);
+    let profile_ready = layout
+        .profile_dir(&launch_settings.profile_directory)
+        .join("Preferences")
+        .is_file();
+    urls = urls_for_chrome(
+        urls,
+        &launch_settings.permanent_pins,
+        launch_settings.restore_on_startup,
+        profile_ready,
+    );
     let plan = match build_launch_plan(layout, &center_settings(&center), &urls, cli.private, port)
     {
         Ok(plan) => plan,
@@ -337,6 +343,23 @@ pub fn startup_urls(
         return vec![home];
     }
     Vec::new()
+}
+
+pub fn urls_for_chrome(
+    mut urls: Vec<String>,
+    pins: &[String],
+    restore_on_startup: bool,
+    profile_ready: bool,
+) -> Vec<String> {
+    if restore_on_startup && profile_ready {
+        return urls;
+    }
+    for pin in crate::shield::permanent_pin_startup_urls(pins) {
+        if !urls.iter().any(|url| url == &pin) {
+            urls.push(pin);
+        }
+    }
+    urls
 }
 
 pub struct LaunchPlan {
@@ -562,6 +585,15 @@ mod tests {
         assert!(startup_urls(&layout, &[], false, true, 1, 9)
             .iter()
             .any(|url| url.ends_with("/upgrade")));
+        let pins = ["https://www.facebook.com/".to_string()];
+        let restored = urls_for_chrome(Vec::new(), &pins, true, true);
+        assert!(restored.is_empty());
+        let plan = build_launch_plan(&layout, &settings, &restored, false, 47331).unwrap();
+        assert!(plan.args.iter().all(|arg| !arg.contains("facebook.com")));
+        let first = urls_for_chrome(Vec::new(), &pins, true, false);
+        assert!(first.iter().any(|url| url.contains("facebook.com")));
+        let explicit = urls_for_chrome(Vec::new(), &pins, false, true);
+        assert!(explicit.iter().any(|url| url.contains("facebook.com")));
     }
 }
 

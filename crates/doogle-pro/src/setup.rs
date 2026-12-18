@@ -56,21 +56,37 @@ fn windows_main() -> i32 {
 #[cfg(windows)]
 pub(crate) fn default_request() -> doogle_core::install::InstallRequest {
     let local = dirs_local().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let roaming = dirs_roaming().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let data = roaming.join("DooglePro");
+    let install = doogle_core::install::install_root(&local);
+    let upgrading = doogle_core::install::remembered_version(&data, &install).is_some();
+    if let Some(saved) = doogle_core::install::InstallerFile::load(&data.join("installer.ini")) {
+        return saved.into_request(true);
+    }
+    if data.join("settings.json").is_file() {
+        let settings = doogle_core::settings::Settings::load(&data.join("settings.json")).unwrap_or_default();
+        return doogle_core::install::InstallerFile::from_settings(&settings, &install).into_request(true);
+    }
     doogle_core::install::InstallRequest {
-        root: doogle_core::install::install_root(&local),
+        root: install,
         desktop_shortcut: true,
         start_menu_shortcut: true,
         register_programs: true,
-        browsers: doogle_core::migrate::detect_installed(&local, &dirs_roaming().unwrap_or_else(|_| std::path::PathBuf::from(".")))
-            .into_iter()
-            .map(|browser| browser.id)
-            .collect(),
-        close_browsers: false,
+        browsers: if upgrading {
+            Vec::new()
+        } else {
+            doogle_core::migrate::detect_installed(&local, &roaming)
+                .into_iter()
+                .map(|browser| browser.id)
+                .collect()
+        },
+        close_browsers: upgrading,
         reset_wizard: false,
         search_engine: "duckduckgo".into(),
         searxng_url: String::new(),
         searxng_fallback: "duckduckgo".into(),
         vaultwarden_url: String::new(),
+        github_repo: String::new(),
         password_builtin: true,
         password_bitwarden: false,
         password_proton: false,
@@ -190,6 +206,8 @@ pub(crate) fn perform_install(
     let mut settings = doogle_core::settings::Settings::load(&settings_path).unwrap_or_default();
     doogle_core::install::apply_quick_settings(&mut settings, request);
     settings.save(&settings_path)?;
+    let record = doogle_core::install::InstallerFile::from_request(request, doogle_core::VERSION);
+    record.save(&data.join("installer.ini"))?;
     progress(100, "Finished");
     let text = format!(
         "Installed to {}\n{}",

@@ -6,7 +6,7 @@ DuckDuckGo is the search engine on a fresh install, so the app works on any PC w
 
 ## Share a beta with Dave
 
-Build the portable zip on a Windows machine (or let the Windows CI artifact do it), send `DooglePro-1.0.0-windows-x64.zip`, and have Dave unzip it anywhere. The zip contains a `portable` marker, so bookmarks, the Chromium profile, and the downloaded engine stay in a `data` folder next to `DooglePro.exe`. Nothing is written to a fixed home-LAN address, and nothing has to be installed.
+Build the portable zip on a Windows machine (or let the Windows CI artifact do it), send `DooglePro-1.0.1-windows-x64.zip`, and have Dave unzip it anywhere. The zip contains a `portable` marker, so bookmarks, the Chromium profile, and the downloaded engine stay in a `data` folder next to `DooglePro.exe`. Nothing is written to a fixed home-LAN address, and nothing has to be installed.
 
 Run `DoogleProSetup.exe` for a four-step dark Doogle Pro wizard: welcome, import and options, a live progress bar, and finish. The default location is `%LocalAppData%\DooglePro`. It can register shortcuts and Default Apps, import bookmarks, extensions, and extension settings from Brave, Chrome, Edge, Vivaldi, Opera, Firefox, or LibreWolf without writing to those browsers, and save the search engine and password-manager choices. DuckDuckGo is the default. Brave Search, Startpage, Mojeek, and Doogle SearXNG are optional. `--silent` installs the defaults with no window, and `--uninstall` removes the program files, shortcuts, and registration while keeping the profile in `%AppData%\DooglePro`.
 
@@ -146,7 +146,7 @@ The release binary is `target\release\DooglePro.exe` on Windows. Package it with
 powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1
 ```
 
-The script runs the tests, builds the release exe, and writes `dist\DooglePro-1.0.0-windows-x64.zip` plus its SHA-256. The zip is the launcher only. Chromium is downloaded on first launch.
+The script runs the tests, builds the release exe, and writes `dist\DooglePro-1.0.1-windows-x64.zip` plus its SHA-256. The zip is the launcher only. Chromium is downloaded on first launch.
 
 From Linux, `cargo test --workspace` covers the updater, rollback, Brave import, search fallback, themes, and privacy flags. Launching the browser is Windows-only because the engine build is Windows x64. If the GNU Windows target is installed:
 

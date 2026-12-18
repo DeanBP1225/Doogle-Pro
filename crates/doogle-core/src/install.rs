@@ -32,10 +32,10 @@ pub fn relaunch_icon_resource(exe: &Path) -> String {
     format!("{},0", exe.display())
 }
 
-pub fn windows_application_manifest() -> &'static str {
+pub fn windows_application_manifest() -> String {
     r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="Doogle.DooglePro" version="1.0.0.0" processorArchitecture="amd64"/>
+  <assemblyIdentity type="win32" name="Doogle.DooglePro" version="__VERSION__" processorArchitecture="amd64"/>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
@@ -59,6 +59,7 @@ pub fn windows_application_manifest() -> &'static str {
   </application>
 </assembly>
 "#
+    .replace("__VERSION__", &format!("{VERSION}.0"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,6 +145,7 @@ pub struct InstallRequest {
     pub searxng_url: String,
     pub searxng_fallback: String,
     pub vaultwarden_url: String,
+    pub github_repo: String,
     pub password_builtin: bool,
     pub password_bitwarden: bool,
     pub password_proton: bool,
@@ -159,6 +161,7 @@ pub fn apply_quick_settings(settings: &mut crate::settings::Settings, request: &
         "duckduckgo".into()
     };
     settings.vaultwarden_url = request.vaultwarden_url.trim().to_string();
+    settings.github_repo = request.github_repo.trim().to_string();
     settings.password_builtin = request.password_builtin || request.password_default == "builtin";
     settings.password_bitwarden = request.password_bitwarden || request.password_default == "bitwarden";
     settings.password_proton = request.password_proton || request.password_default == "proton";
@@ -166,6 +169,167 @@ pub fn apply_quick_settings(settings: &mut crate::settings::Settings, request: &
     if request.reset_wizard {
         crate::settings::rerun_wizard_keep_bookmarks(settings);
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallerFile {
+    pub installed_version: String,
+    pub install_dir: PathBuf,
+    pub desktop_shortcut: bool,
+    pub start_menu_shortcut: bool,
+    pub register_default_apps: bool,
+    pub close_open_browsers: bool,
+    pub search_engine: String,
+    pub searxng_url: String,
+    pub searxng_fallback: String,
+    pub password_builtin: bool,
+    pub password_bitwarden: bool,
+    pub password_proton: bool,
+    pub password_default: String,
+    pub vaultwarden_url: String,
+    pub github_repo: String,
+}
+
+impl InstallerFile {
+    pub fn from_request(request: &InstallRequest, version: &str) -> Self {
+        Self {
+            installed_version: version.to_string(),
+            install_dir: request.root.clone(),
+            desktop_shortcut: request.desktop_shortcut,
+            start_menu_shortcut: request.start_menu_shortcut,
+            register_default_apps: request.register_programs,
+            close_open_browsers: request.close_browsers,
+            search_engine: request.search_engine.clone(),
+            searxng_url: request.searxng_url.clone(),
+            searxng_fallback: request.searxng_fallback.clone(),
+            password_builtin: request.password_builtin,
+            password_bitwarden: request.password_bitwarden,
+            password_proton: request.password_proton,
+            password_default: request.password_default.clone(),
+            vaultwarden_url: request.vaultwarden_url.clone(),
+            github_repo: request.github_repo.clone(),
+        }
+    }
+
+    pub fn from_settings(settings: &crate::settings::Settings, install_dir: &Path) -> Self {
+        Self {
+            installed_version: "1.0.0".into(),
+            install_dir: install_dir.to_path_buf(),
+            desktop_shortcut: true,
+            start_menu_shortcut: true,
+            register_default_apps: true,
+            close_open_browsers: true,
+            search_engine: settings.search_engine.clone(),
+            searxng_url: settings.searxng_url.clone(),
+            searxng_fallback: settings.searxng_fallback.clone(),
+            password_builtin: settings.password_builtin,
+            password_bitwarden: settings.password_bitwarden,
+            password_proton: settings.password_proton,
+            password_default: settings.password_default.clone(),
+            vaultwarden_url: settings.vaultwarden_url.clone(),
+            github_repo: settings.github_repo.clone(),
+        }
+    }
+
+    pub fn into_request(self, upgrading: bool) -> InstallRequest {
+        InstallRequest {
+            root: self.install_dir,
+            desktop_shortcut: self.desktop_shortcut,
+            start_menu_shortcut: self.start_menu_shortcut,
+            register_programs: self.register_default_apps,
+            browsers: Vec::new(),
+            close_browsers: if upgrading { true } else { self.close_open_browsers },
+            reset_wizard: false,
+            search_engine: self.search_engine,
+            searxng_url: self.searxng_url,
+            searxng_fallback: self.searxng_fallback,
+            vaultwarden_url: self.vaultwarden_url,
+            github_repo: self.github_repo,
+            password_builtin: self.password_builtin,
+            password_bitwarden: self.password_bitwarden,
+            password_proton: self.password_proton,
+            password_default: self.password_default,
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        let text = format!(
+            "[installer]\ninstalled_version={}\ninstall_dir={}\ndesktop_shortcut={}\nstart_menu_shortcut={}\nregister_default_apps={}\nclose_open_browsers={}\n\n[preferences]\nsearch_engine={}\nsearxng_url={}\nsearxng_fallback={}\npassword_builtin={}\npassword_bitwarden={}\npassword_proton={}\npassword_default={}\nvaultwarden_url={}\ngithub_repo={}\n",
+            self.installed_version,
+            self.install_dir.display(),
+            flag(self.desktop_shortcut),
+            flag(self.start_menu_shortcut),
+            flag(self.register_default_apps),
+            flag(self.close_open_browsers),
+            self.search_engine,
+            self.searxng_url,
+            self.searxng_fallback,
+            flag(self.password_builtin),
+            flag(self.password_bitwarden),
+            flag(self.password_proton),
+            self.password_default,
+            self.vaultwarden_url,
+            self.github_repo
+        );
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+        }
+        std::fs::write(path, text).map_err(|err| err.to_string())
+    }
+
+    pub fn load(path: &Path) -> Option<Self> {
+        let text = std::fs::read_to_string(path).ok()?;
+        let mut values = std::collections::HashMap::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('[') || line.starts_with('#') || line.starts_with(';') {
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else { continue };
+            values.insert(key.trim().to_string(), value.trim().to_string());
+        }
+        Some(Self {
+            installed_version: values.get("installed_version").cloned().unwrap_or_default(),
+            install_dir: PathBuf::from(values.get("install_dir").cloned().unwrap_or_default()),
+            desktop_shortcut: truth(values.get("desktop_shortcut").map(String::as_str)),
+            start_menu_shortcut: truth(values.get("start_menu_shortcut").map(String::as_str)),
+            register_default_apps: truth(values.get("register_default_apps").map(String::as_str)),
+            close_open_browsers: truth(values.get("close_open_browsers").map(String::as_str)),
+            search_engine: values.get("search_engine").cloned().unwrap_or_else(|| "duckduckgo".into()),
+            searxng_url: values.get("searxng_url").cloned().unwrap_or_default(),
+            searxng_fallback: values.get("searxng_fallback").cloned().unwrap_or_else(|| "duckduckgo".into()),
+            password_builtin: truth(values.get("password_builtin").map(String::as_str)),
+            password_bitwarden: truth(values.get("password_bitwarden").map(String::as_str)),
+            password_proton: truth(values.get("password_proton").map(String::as_str)),
+            password_default: values.get("password_default").cloned().unwrap_or_else(|| "builtin".into()),
+            vaultwarden_url: values.get("vaultwarden_url").cloned().unwrap_or_default(),
+            github_repo: values.get("github_repo").cloned().unwrap_or_default(),
+        })
+    }
+}
+
+fn flag(value: bool) -> &'static str {
+    if value { "true" } else { "false" }
+}
+
+fn truth(value: Option<&str>) -> bool {
+    matches!(value, Some("true") | Some("1") | Some("yes"))
+}
+
+pub fn remembered_version(data_dir: &Path, install_dir: &Path) -> Option<String> {
+    if let Some(file) = InstallerFile::load(&data_dir.join("installer.ini")) {
+        if !file.installed_version.is_empty() {
+            return Some(file.installed_version);
+        }
+    }
+    if install_dir.join("DooglePro.exe").is_file() {
+        return Some("1.0.0".into());
+    }
+    None
+}
+
+pub fn upgrade_banner(previous: &str, current: &str) -> String {
+    format!("Upgrade: v{previous} → v{current}")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -321,7 +485,7 @@ mod tests {
         assert_eq!(entry.key, UNINSTALL_KEY);
         assert!(entry.uninstall_string.contains("DoogleProSetup.exe"));
         assert!(entry.uninstall_string.contains("--uninstall"));
-        assert_eq!(entry.display_version, "1.0.0");
+        assert_eq!(entry.display_version, "1.0.1");
         assert_eq!(APP_USER_MODEL_ID, "DooglePro.Browser");
         assert_eq!(APP_USER_MODEL_FMTID, "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}");
         assert_eq!(PID_RELAUNCH_COMMAND, 2);
@@ -343,6 +507,7 @@ mod tests {
         assert!(manifest.contains("{4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38}"));
         assert!(manifest.contains("{35138b9a-5d96-4fbd-8e2d-a2440225f93a}"));
         assert!(manifest.contains("PerMonitorV2"));
+        assert!(manifest.contains("1.0.1.0"));
         let command = parse_setup_command(&[
             "DoogleProSetup.exe".into(),
             "--silent".into(),
@@ -367,6 +532,7 @@ mod tests {
             searxng_url: String::new(),
             searxng_fallback: "brave".into(),
             vaultwarden_url: "https://vault.example".into(),
+            github_repo: "dean-8gr2w/doogle-browser".into(),
             password_builtin: false,
             password_bitwarden: true,
             password_proton: true,
@@ -379,6 +545,30 @@ mod tests {
         assert_eq!(settings.search_engine, "mojeek");
         assert_eq!(settings.searxng_fallback, "brave");
         assert_eq!(settings.vaultwarden_url, "https://vault.example");
+        assert_eq!(settings.github_repo, "dean-8gr2w/doogle-browser");
+        let dir = crate::util::test_dir("installer-ini");
+        let saved = InstallerFile::from_request(&request, "1.0.1");
+        saved.save(&dir.join("installer.ini")).unwrap();
+        let loaded = InstallerFile::load(&dir.join("installer.ini")).unwrap();
+        assert_eq!(loaded, saved);
+        assert!(std::fs::read_to_string(dir.join("installer.ini")).unwrap().contains("[preferences]"));
+        let mut previous = crate::settings::Settings::default();
+        previous.search_engine = "startpage".into();
+        previous.password_proton = true;
+        previous.password_default = "proton".into();
+        previous.github_repo = "dean-8gr2w/doogle-browser".into();
+        previous.save(&dir.join("settings.json")).unwrap();
+        let seeded = InstallerFile::from_settings(&crate::settings::Settings::load(&dir.join("settings.json")).unwrap(), Path::new(r"C:\Users\Dave\AppData\Local\DooglePro"));
+        let upgrade = seeded.into_request(true);
+        assert!(upgrade.browsers.is_empty());
+        assert!(upgrade.close_browsers);
+        assert_eq!(upgrade.search_engine, "startpage");
+        assert_eq!(upgrade.password_default, "proton");
+        assert_eq!(upgrade.github_repo, "dean-8gr2w/doogle-browser");
+        std::fs::write(dir.join("DooglePro.exe"), b"MZ").unwrap();
+        assert_eq!(remembered_version(&dir.join("missing"), &dir).as_deref(), Some("1.0.0"));
+        assert_eq!(upgrade_banner("1.0.0", "1.0.1"), "Upgrade: v1.0.0 → v1.0.1");
+        assert_eq!(crate::VERSION, "1.0.1");
         assert_eq!(settings.password_default, "proton");
         assert!(settings.password_proton);
         assert!(!brave_is_installed(Path::new(r"C:\empty")));

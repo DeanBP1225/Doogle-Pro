@@ -25,8 +25,9 @@ pub struct Cli {
     pub brave_profile: Option<String>,
 }
 
-pub fn help_text() -> &'static str {
-    "Doogle Pro 1.0.0 (beta)\n\
+pub fn help_text() -> String {
+    format!(
+        "Doogle Pro {} (beta)\n\
      \n\
      Usage:\n\
        DooglePro.exe [url]\n\
@@ -42,7 +43,9 @@ pub fn help_text() -> &'static str {
      Double-clicking opens the browser with no console window. Starting Doogle Pro again opens another window.\n\
      The background launcher exits when the browser exits. Notes are in launcher.log in the data directory.\n\
      Data lives in %APPDATA%\\DooglePro, or beside the exe when a portable file is present.\n\
-     DOOGLE_PRO_HOME and --data-dir override that location.\n"
+     DOOGLE_PRO_HOME and --data-dir override that location.\n",
+        crate::VERSION
+    )
 }
 
 pub fn parse_args(args: &[String]) -> Result<Cli, String> {

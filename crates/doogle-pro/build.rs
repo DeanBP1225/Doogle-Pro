@@ -1,3 +1,12 @@
+fn version_commas(version: &str) -> String {
+    let mut parts: Vec<&str> = version.split('.').collect();
+    while parts.len() < 4 {
+        parts.push("0");
+    }
+    parts.truncate(4);
+    parts.join(",")
+}
+
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(embedded_payload)");
     println!("cargo:rerun-if-env-changed=DOOGLE_PRO_PAYLOAD");
@@ -11,9 +20,13 @@ fn main() {
         let rc_path = out.join("doogle.rc");
         let manifest = out.join("doogle.manifest");
         std::fs::write(&manifest, doogle_core::install::windows_application_manifest()).unwrap();
+        let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "1.0.1".into());
+        let numeric = version_commas(&version);
         std::fs::write(
             &rc_path,
-            "1 ICON \"doogle.ico\"\n1 24 \"doogle.manifest\"\n",
+            format!(
+                "1 ICON \"doogle.ico\"\n1 24 \"doogle.manifest\"\n1 VERSIONINFO\nFILEVERSION {numeric}\nPRODUCTVERSION {numeric}\nFILEFLAGSMASK 0x3fL\nFILEFLAGS 0\nFILEOS 0x40004L\nFILETYPE 0x1L\nBEGIN\n  BLOCK \"StringFileInfo\"\n  BEGIN\n    BLOCK \"040904B0\"\n    BEGIN\n      VALUE \"CompanyName\", \"Doogle Pro\"\n      VALUE \"FileDescription\", \"Doogle Pro\"\n      VALUE \"FileVersion\", \"{version}\"\n      VALUE \"InternalName\", \"DooglePro\"\n      VALUE \"OriginalFilename\", \"DooglePro.exe\"\n      VALUE \"ProductName\", \"Doogle Pro\"\n      VALUE \"ProductVersion\", \"{version}\"\n    END\n  END\n  BLOCK \"VarFileInfo\"\n  BEGIN\n    VALUE \"Translation\", 0x409, 1200\n  END\nEND\n"
+            ),
         )
         .unwrap();
         let windres = if target.contains("gnu") {

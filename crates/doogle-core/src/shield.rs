@@ -223,6 +223,7 @@ pub fn permanent_pin_startup_urls(pins: &[String]) -> Vec<String> {
 }
 
 pub fn write_extension(dir: &Path, port: u16) -> Result<PathBuf, String> {
+    let version = crate::VERSION;
     fs::create_dir_all(dir).map_err(|err| err.to_string())?;
     write_json(
         &dir.join("manifest.json"),
@@ -508,7 +509,7 @@ a.tile {{ display:block; padding:14px; border-radius:12px; background:var(--pane
 .pills {{ display:flex; gap:8px; margin-top:28px; }}
 .pill {{ border:1px solid #1e3a4c; border-radius:999px; padding:6px 10px; color:var(--muted); font-size:13px; text-decoration:none; }}
 </style></head><body><main>
-<h1>Doogle Pro</h1>
+<h1>Doogle Pro <span style="font-size:14px;color:var(--muted)">{version}</span></h1>
 <p id="tag" style="color:var(--muted)">DuckDuckGo</p>
 <form id="search"><input id="q" placeholder="Search" autocomplete="off"><button type="submit">Search</button></form>
 <div class="tiles" id="tiles"></div>
