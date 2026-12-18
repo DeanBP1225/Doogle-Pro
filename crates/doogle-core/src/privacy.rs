@@ -376,7 +376,7 @@ mod tests {
         std::fs::create_dir_all(&profile).unwrap();
         std::fs::write(
             profile.join("Preferences"),
-            r#"{"extensions":{"settings":{"abc":{"state":1}}},"homepage":"https://old.example"}"#,
+            r#"{"extensions":{"settings":{"abc":{"state":1,"path":"C:\\ext"}},"known_disabled":["abc"]},"homepage":"https://old.example"}"#,
         )
         .unwrap();
         let launch = input(&dir);
@@ -391,6 +391,8 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(profile.join("Preferences")).unwrap())
                 .unwrap();
         assert_eq!(prefs["extensions"]["settings"]["abc"]["state"], 1);
+        assert_eq!(prefs["extensions"]["settings"]["abc"]["path"], "C:\\ext");
+        assert_eq!(prefs["extensions"]["known_disabled"][0], "abc");
         assert_eq!(prefs["https_only_mode_enabled"], true);
         assert!(dir.join("policy.json").is_file());
         assert_eq!(

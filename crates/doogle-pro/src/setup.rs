@@ -50,7 +50,7 @@ fn windows_main() -> i32 {
             Err(_) => 1,
         };
     }
-    wizard::run()
+    wizard::run(command.upgrade)
 }
 
 #[cfg(windows)]
@@ -334,6 +334,9 @@ fn write_shortcut(spec: &doogle_core::install::ShortcutSpec) -> Result<(), Strin
             .map_err(|err| err.to_string())?;
         link.SetDescription(PCWSTR(description.as_ptr()))
             .map_err(|err| err.to_string())?;
+        let store: windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore =
+            link.cast().map_err(|err| err.to_string())?;
+        doogle_core::winicon::stamp_store(&store, &spec.target.display().to_string())?;
         let file: IPersistFile = link.cast().map_err(|err| err.to_string())?;
         file.Save(PCWSTR(lnk.as_ptr()), true)
             .map_err(|err| err.to_string())?;

@@ -40,6 +40,7 @@ pub struct ControlCenter {
     pub brave_listed: Option<usize>,
     pub last_report: Option<UpdateReport>,
     pub toolbar_note: String,
+    pub progress: Arc<Mutex<crate::updates::UpdateJob>>,
 }
 
 pub struct Request {
@@ -227,6 +228,12 @@ impl ControlCenter {
         if request.path == "/api/speed-dial" && request.method == "GET" {
             return self.speed_dial_response();
         }
+        if request.path == "/api/updates/live" && request.method == "GET" {
+            return self.update_live();
+        }
+        if request.path == "/api/privacy/welcome-guard" && request.method == "GET" {
+            return self.welcome_guard_response();
+        }
         if request.path == "/api/search/live" && request.method == "GET" {
             let (choice, _) = self.resolved_search();
             let mut response = Response::json(
@@ -265,6 +272,8 @@ impl ControlCenter {
             ("GET", "/api/speed-dial") => self.speed_dial_response(),
             ("POST", "/api/speed-dial") => self.post_speed_dial(request),
             ("POST", "/api/updates/check") => self.post_updates(),
+            ("POST", "/api/updates/install") => self.post_install(),
+            ("GET", "/api/updates/status") => self.update_status(),
             ("POST", "/api/blocking") => self.post_blocking(request),
             ("POST", "/api/brave/import") => self.post_brave(request),
             ("POST", "/api/diagnostics") => self.post_diagnostics(request),
@@ -341,6 +350,8 @@ impl ControlCenter {
                 "public_default": "https://duckduckgo.com/?q={searchTerms}"
             },
             "vaultwarden_url": self.settings.vaultwarden_url,
+            "github_repo": self.settings.github_repo,
+            "suppress_extension_welcome": self.settings.suppress_extension_welcome,
             "browsers": detect_browsers_json(),
             "theme": self.settings.theme,
             "onboarding_complete": self.settings.onboarding_complete,
@@ -409,6 +420,18 @@ impl ControlCenter {
         }
         if let Some(url) = body.get("vaultwarden_url").and_then(Value::as_str) {
             self.settings.vaultwarden_url = url.trim().to_string();
+        }
+        if let Some(repo) = body.get("github_repo").and_then(Value::as_str) {
+            if !repo.trim().is_empty() && crate::releases::github_latest_api(repo).is_err() {
+                return Response::json(
+                    400,
+                    json!({"ok": false, "error": "GitHub repository must look like owner/name"}),
+                );
+            }
+            self.settings.github_repo = repo.trim().to_string();
+        }
+        if let Some(value) = body.get("suppress_extension_welcome").and_then(Value::as_bool) {
+            self.settings.suppress_extension_welcome = value;
         }
         if let Some(dir) = body.get("download_dir").and_then(Value::as_str) {
             self.settings.download_dir = dir.trim().to_string();
@@ -660,7 +683,94 @@ impl ControlCenter {
             updates::check_for_updates(&self.layout, &self.settings, self.fetcher.as_ref());
         let summary = updates::format_update_report(&report);
         self.last_report = Some(report);
-        Response::json(200, json!({"ok": true, "summary": summary}))
+        let mut body = json!({"ok": true, "summary": summary, "current_version": VERSION, "update_available": false});
+        let repo = self.settings.github_repo.trim().to_string();
+        if !repo.is_empty() {
+            match crate::releases::github_latest_api(&repo)
+                .and_then(|url| self.fetcher.get_text(&url))
+                .and_then(|text| crate::releases::parse_setup_release(&text))
+            {
+                Ok(release) => {
+                    let view = updates::github_release_view(VERSION, &release);
+                    let _ = crate::util::write_json(
+                        &self.layout.updates_root().join("github-latest.json"),
+                        &view,
+                    );
+                    if let Some(object) = body.as_object_mut() {
+                        if let Some(extra) = view.as_object() {
+                            for (key, value) in extra {
+                                object.insert(key.clone(), value.clone());
+                            }
+                        }
+                    }
+                }
+                Err(err) => {
+                    body["github_error"] = json!(err);
+                }
+            }
+        }
+        Response::json(200, body)
+    }
+
+    fn post_install(&mut self) -> Response {
+        let repo = self.settings.github_repo.trim().to_string();
+        if repo.is_empty() {
+            return Response::json(
+                400,
+                json!({"ok": false, "error": "Set the GitHub repository first, like owner/name."}),
+            );
+        }
+        let api = match crate::releases::github_latest_api(&repo) {
+            Ok(api) => api,
+            Err(err) => return Response::json(400, json!({"ok": false, "error": err})),
+        };
+        {
+            let mut job = self.progress.lock().unwrap_or_else(|err| err.into_inner());
+            if job.phase == "downloading" || job.phase == "verifying" {
+                return Response::json(200, json!({"ok": true, "started": false, "message": "A download is already running."}));
+            }
+            *job = crate::updates::UpdateJob {
+                phase: "downloading".into(),
+                received: 0,
+                total: 0,
+                message: "Contacting GitHub".into(),
+            };
+        }
+        let progress = Arc::clone(&self.progress);
+        let updates = self.layout.updates_root();
+        thread::spawn(move || install_from_github(progress, updates, api));
+        Response::json(200, json!({"ok": true, "started": true}))
+    }
+
+    fn update_status(&self) -> Response {
+        let job = self.progress.lock().unwrap_or_else(|err| err.into_inner()).clone();
+        Response::json(200, json!({
+            "ok": true,
+            "phase": job.phase,
+            "received": job.received,
+            "total": job.total,
+            "message": job.message
+        }))
+    }
+
+    fn update_live(&self) -> Response {
+        let path = self.layout.updates_root().join("github-latest.json");
+        let mut value = crate::util::read_json_or_empty(&path).unwrap_or(json!({}));
+        if value.get("update_available").is_none() {
+            value = json!({"ok": true, "update_available": false, "current_version": VERSION});
+        }
+        let mut response = Response::json(200, value);
+        response.extra.push(("Access-Control-Allow-Origin".into(), "*".into()));
+        response
+    }
+
+    fn welcome_guard_response(&self) -> Response {
+        let mut response = Response::json(
+            200,
+            json!({"ok": true, "enabled": self.settings.suppress_extension_welcome}),
+        );
+        response.extra.push(("Access-Control-Allow-Origin".into(), "*".into()));
+        response
     }
 
     fn post_blocking(&mut self, request: &Request) -> Response {
@@ -940,6 +1050,79 @@ impl ControlCenter {
     }
 }
 
+fn install_from_github(progress: Arc<Mutex<crate::updates::UpdateJob>>, updates: PathBuf, api: String) {
+    let set = |phase: &str, message: &str, received: u64, total: u64| {
+        if let Ok(mut job) = progress.lock() {
+            job.phase = phase.to_string();
+            job.message = message.to_string();
+            job.received = received;
+            job.total = total;
+        }
+    };
+    let fetcher = match crate::fetch::CurlFetcher::detect() {
+        Ok(fetcher) => fetcher,
+        Err(err) => {
+            set("error", &err, 0, 0);
+            return;
+        }
+    };
+    let release = match fetcher
+        .get_text(&api)
+        .and_then(|text| crate::releases::parse_setup_release(&text))
+    {
+        Ok(release) => release,
+        Err(err) => {
+            set("error", &err, 0, 0);
+            return;
+        }
+    };
+    if !crate::version::is_newer(&release.version, VERSION) {
+        set("done", "Doogle Pro is already current.", 0, 0);
+        return;
+    }
+    let _ = std::fs::create_dir_all(&updates);
+    let dest = updates.join(&release.asset_name);
+    let total = release.asset_size;
+    set("downloading", &format!("Downloading {}", release.asset_name), 0, total);
+    let progress_poll = Arc::clone(&progress);
+    let dest_poll = dest.clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = Arc::clone(&stop);
+    thread::spawn(move || {
+        while !stop_flag.load(Ordering::Relaxed) {
+            let received = std::fs::metadata(&dest_poll).map(|meta| meta.len()).unwrap_or(0);
+            if let Ok(mut job) = progress_poll.lock() {
+                if job.phase == "downloading" {
+                    job.received = received;
+                    job.total = total;
+                }
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+    });
+    let downloaded = fetcher.get_to(&release.download_url, &dest);
+    stop.store(true, Ordering::Relaxed);
+    if let Err(err) = downloaded {
+        set("error", &err, 0, total);
+        return;
+    }
+    set("verifying", "Checking the download", total, total);
+    let checksum = release
+        .checksum_url
+        .as_ref()
+        .and_then(|url| fetcher.get_text(url).ok());
+    match crate::updates::install_setup_release(&updates, &release, checksum.as_deref(), &dest) {
+        Ok(exe) => {
+            set("launching", "Opening Doogle Pro Setup", total, total);
+            match crate::updates::launch_setup(&exe) {
+                Ok(()) => set("done", "Doogle Pro Setup is opening.", total, total),
+                Err(err) => set("error", &err, 0, 0),
+            }
+        }
+        Err(err) => set("error", &err, 0, 0),
+    }
+}
+
 fn detect_browsers_json() -> Value {
     let local = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
     let roaming = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
@@ -1109,6 +1292,7 @@ mod tests {
             brave_listed: None,
             last_report: None,
             toolbar_note: String::new(),
+            progress: Arc::new(Mutex::new(crate::updates::UpdateJob::idle())),
         }
     }
 

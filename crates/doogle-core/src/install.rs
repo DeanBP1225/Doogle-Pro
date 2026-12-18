@@ -8,7 +8,29 @@ use crate::VERSION;
 
 pub const INSTALL_DIR_NAME: &str = "DooglePro";
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\DooglePro";
-pub const APP_USER_MODEL_ID: &str = "Doogle.DooglePro";
+pub const APP_USER_MODEL_ID: &str = "DooglePro.Browser";
+pub const APP_USER_MODEL_FMTID: &str = "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}";
+pub const PID_RELAUNCH_COMMAND: u32 = 2;
+pub const PID_RELAUNCH_ICON: u32 = 3;
+pub const PID_RELAUNCH_DISPLAY_NAME: u32 = 4;
+pub const PID_APP_USER_MODEL_ID: u32 = 5;
+
+pub fn relaunch_display_name() -> &'static str {
+    "Doogle Pro"
+}
+
+pub fn relaunch_command(exe: &Path) -> String {
+    let text = exe.display().to_string();
+    if text.contains(' ') {
+        format!("\"{text}\"")
+    } else {
+        text
+    }
+}
+
+pub fn relaunch_icon_resource(exe: &Path) -> String {
+    format!("{},0", exe.display())
+}
 
 pub fn windows_application_manifest() -> &'static str {
     r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -98,12 +120,14 @@ pub fn layout_under(local_app_data: &Path) -> InstallLayout {
 pub struct SetupCommand {
     pub silent: bool,
     pub uninstall: bool,
+    pub upgrade: bool,
 }
 
 pub fn parse_setup_command(args: &[String]) -> SetupCommand {
     SetupCommand {
         silent: args.iter().any(|arg| arg == "--silent"),
         uninstall: args.iter().any(|arg| arg == "--uninstall"),
+        upgrade: args.iter().any(|arg| arg == "--upgrade"),
     }
 }
 
@@ -298,6 +322,19 @@ mod tests {
         assert!(entry.uninstall_string.contains("DoogleProSetup.exe"));
         assert!(entry.uninstall_string.contains("--uninstall"));
         assert_eq!(entry.display_version, "1.0.0");
+        assert_eq!(APP_USER_MODEL_ID, "DooglePro.Browser");
+        assert_eq!(APP_USER_MODEL_FMTID, "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}");
+        assert_eq!(PID_RELAUNCH_COMMAND, 2);
+        assert_eq!(PID_RELAUNCH_ICON, 3);
+        assert_eq!(PID_RELAUNCH_DISPLAY_NAME, 4);
+        assert_eq!(PID_APP_USER_MODEL_ID, 5);
+        assert_eq!(relaunch_display_name(), "Doogle Pro");
+        let plain = Path::new(r"C:\Users\Dave\AppData\Local\DooglePro\DooglePro.exe");
+        assert_eq!(relaunch_command(plain), plain.display().to_string());
+        assert_eq!(relaunch_icon_resource(plain), format!("{},0", plain.display()));
+        let spaced = Path::new(r"C:\Program Files\Doogle Pro\DooglePro.exe");
+        assert!(relaunch_command(spaced).starts_with('"'));
+        assert!(relaunch_command(spaced).ends_with('"'));
         let manifest = windows_application_manifest();
         assert!(manifest.contains("level=\"asInvoker\""));
         assert!(manifest.contains("uiAccess=\"false\""));
@@ -311,7 +348,9 @@ mod tests {
             "--silent".into(),
             "--uninstall".into(),
         ]);
-        assert!(command.silent && command.uninstall);
+        assert!(command.silent && command.uninstall && !command.upgrade);
+        let upgrade = parse_setup_command(&["DoogleProSetup.exe".into(), "--upgrade".into()]);
+        assert!(upgrade.upgrade && !upgrade.silent);
         let mut settings = crate::settings::Settings::default();
         settings.onboarding_complete = true;
         settings.setup_wizard_version = 2;

@@ -156,9 +156,17 @@
     <div>
       <section>
         <h2>Updates</h2>
+        <p class="sub">Set the GitHub repository that publishes Doogle Pro, then check and install from inside the browser. The download is checked against SHA256SUMS when the release includes one, then Doogle Pro Setup opens ready to upgrade.</p>
+        <label for="repo">GitHub repository</label>
+        <input id="repo" type="text" placeholder="owner/doogle-browser" spellcheck="false">
         <p id="update-summary" class="sub"></p>
+        <progress id="update-bar" max="100" value="0" style="width:100%"></progress>
+        <p id="update-detail" class="sub"></p>
+        <label class="check"><input id="welcome-guard" type="checkbox" checked> Suppress repeat extension welcome tabs on startup</label>
         <div class="row">
+          <button id="save-repo" type="button">Save update settings</button>
           <button class="primary" id="check" type="button">Check for updates</button>
+          <button class="primary" id="install" type="button">Download and install</button>
         </div>
       </section>
       <section style="margin-top:14px">
@@ -359,6 +367,8 @@
       const engineState = update.engine ? update.engine.state : "unknown";
       const appState = update.app ? update.app.state : "unknown";
       document.getElementById("update-summary").textContent = "Engine: " + engineState + ". Doogle Pro update: " + appState + ".";
+      document.getElementById("repo").value = status.github_repo || "";
+      document.getElementById("welcome-guard").checked = status.suppress_extension_welcome !== false;
       const active = (status.themes || []).find(function (theme) { return theme.id === status.theme; });
       applyPalette(active);
       if (status.toolbar_note) say(status.toolbar_note, "ok");
@@ -390,10 +400,43 @@
       }).then(function () { say("Saved. Profile, theme, downloads, and hardware acceleration apply on the next browser start.", "ok"); return refresh(); })
         .catch(function (err) { say(err.message, "error"); });
     });
+    document.getElementById("save-repo").addEventListener("click", function () {
+      save({
+        github_repo: document.getElementById("repo").value,
+        suppress_extension_welcome: document.getElementById("welcome-guard").checked
+      }).then(function () { say("Update settings saved.", "ok"); return refresh(); })
+        .catch(function (err) { say(err.message, "error"); });
+    });
     document.getElementById("check").addEventListener("click", function () {
-      say("Checking GitHub for an Ungoogled Chromium Windows x64 build…");
+      say("Checking GitHub…");
       api("/api/updates/check", { method: "POST", body: "{}" })
-        .then(function (data) { say(data.summary || "Update check finished.", "ok"); return refresh(); })
+        .then(function (data) {
+          const detail = data.update_available
+            ? ("Update " + data.latest_version + " is available.")
+            : (data.github_error || data.summary || "No newer Doogle Pro release.");
+          document.getElementById("update-detail").textContent = detail;
+          say(detail, data.update_available ? "ok" : "");
+          return refresh();
+        })
+        .catch(function (err) { say(err.message, "error"); });
+    });
+    document.getElementById("install").addEventListener("click", function () {
+      say("Downloading the latest setup…");
+      api("/api/updates/install", { method: "POST", body: "{}" })
+        .then(function () {
+          const timer = setInterval(function () {
+            api("/api/updates/status").then(function (job) {
+              const total = job.total || 0;
+              const pct = total ? Math.min(100, Math.round(job.received * 100 / total)) : 0;
+              document.getElementById("update-bar").value = pct;
+              document.getElementById("update-detail").textContent = (job.message || job.phase || "") + (total ? " (" + pct + "%)" : "");
+              if (job.phase === "done" || job.phase === "error" || job.phase === "idle") {
+                clearInterval(timer);
+                say(job.message || "Update finished.", job.phase === "error" ? "error" : "ok");
+              }
+            }).catch(function () {});
+          }, 400);
+        })
         .catch(function (err) { say(err.message, "error"); });
     });
     document.getElementById("save-block").addEventListener("click", function () {

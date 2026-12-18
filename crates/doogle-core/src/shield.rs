@@ -110,6 +110,106 @@ pub fn normalize_pin_url(url: &str) -> Option<String> {
     Some(url.to_string())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PinAction {
+    Adopt { tab_id: u32, pin: bool },
+    Create { url: String },
+}
+
+pub fn pin_origin(url: &str) -> Option<String> {
+    let normalized = normalize_pin_url(url)?;
+    let parsed = url::Url::parse(&normalized).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    Some(format!(
+        "{}://{host}:{}",
+        parsed.scheme(),
+        parsed.port_or_known_default().unwrap_or(0)
+    ))
+}
+
+/// Startup binds each permanent pin to one existing tab of the same origin.
+/// A reload or redirect does not count as missing.
+pub fn startup_pin_actions(configured: &[String], tabs: &[(u32, String, bool)]) -> Vec<PinAction> {
+    let mut used = Vec::new();
+    let mut actions = Vec::new();
+    for url in permanent_pin_startup_urls(configured) {
+        let Some(origin) = pin_origin(&url) else {
+            continue;
+        };
+        if let Some((id, _, pinned)) = tabs.iter().find(|(id, tab_url, _)| {
+            !used.contains(id) && pin_origin(tab_url).as_deref() == Some(origin.as_str())
+        }) {
+            used.push(*id);
+            actions.push(PinAction::Adopt {
+                tab_id: *id,
+                pin: !pinned,
+            });
+        } else {
+            actions.push(PinAction::Create { url });
+        }
+    }
+    actions
+}
+
+/// Navigation inside a pinned tab never opens another tab.
+pub fn updated_pin_action() -> Option<PinAction> {
+    None
+}
+
+pub fn removed_pin_action(
+    removed_id: u32,
+    tracked: &[(String, u32)],
+    still_configured: bool,
+) -> Option<PinAction> {
+    if !still_configured {
+        return None;
+    }
+    tracked
+        .iter()
+        .find(|(_, id)| *id == removed_id)
+        .map(|(url, _)| PinAction::Create { url: url.clone() })
+}
+
+pub fn welcome_url_is_unsolicited(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    if lower.is_empty() || lower.contains("127.0.0.1") || lower.contains("localhost") {
+        return false;
+    }
+    if let Some(rest) = lower.strip_prefix("chrome-extension://") {
+        let path = rest.split_once('/').map(|(_, path)| path).unwrap_or("");
+        return ["welcome", "install", "onboard", "first-run", "first_run", "changelog", "update", "options"]
+            .iter()
+            .any(|needle| path.contains(needle));
+    }
+    let host = lower
+        .split("://")
+        .nth(1)
+        .unwrap_or(&lower)
+        .split('/')
+        .next()
+        .unwrap_or("");
+    if host.contains("mrfdev.com") && lower.contains("enhancer-for-youtube") {
+        return true;
+    }
+    if host.contains("malwarebytes.com") && lower.contains("browser-guard") {
+        return true;
+    }
+    if host.contains("tampermonkey.net") && (lower.contains("installed") || lower.contains("changelog"))
+    {
+        return true;
+    }
+    host.contains("bitwarden.com") && lower.contains("welcome")
+}
+
+pub fn should_close_startup_welcome(
+    url: &str,
+    has_opener: bool,
+    within_window: bool,
+    enabled: bool,
+) -> bool {
+    enabled && within_window && !has_opener && welcome_url_is_unsolicited(url)
+}
+
 pub fn permanent_pin_startup_urls(pins: &[String]) -> Vec<String> {
     let mut urls = Vec::new();
     for pin in pins {
@@ -239,49 +339,117 @@ async function wipe(host) {{
     await chrome.browsingData.remove({{origins: ["https://" + host]}}, {{cookies: true, localStorage: true, indexedDB: true, cacheStorage: true, serviceWorkers: true}});
   }} catch (err) {{}}
 }}
+function originOf(url) {{
+  try {{
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+    return parsed.origin;
+  }} catch (err) {{ return ""; }}
+}}
+async function readSlots() {{
+  const data = await chrome.storage.session.get("pinSlots");
+  return data.pinSlots || {{}};
+}}
+async function writeSlots(slots) {{
+  await chrome.storage.session.set({{pinSlots: slots}});
+}}
 async function restorePins() {{
   const wanted = await pins();
   const tabs = await chrome.tabs.query({{}});
+  const slots = await readSlots();
+  const next = {{}};
+  const used = new Set();
   for (const url of wanted) {{
-    const existing = tabs.find((tab) => (tab.url || "") === url || (tab.pendingUrl || "") === url);
-    if (existing) {{
-      if (!existing.pinned) await chrome.tabs.update(existing.id, {{pinned: true}});
+    const origin = originOf(url);
+    if (!origin || next[origin]) continue;
+    let tab = null;
+    const remembered = slots[origin] && tabs.find((item) => item.id === slots[origin].tabId);
+    if (remembered) tab = remembered;
+    if (!tab) tab = tabs.find((item) => !used.has(item.id) && originOf(item.url || item.pendingUrl || "") === origin);
+    if (tab) {{
+      used.add(tab.id);
+      next[origin] = {{url: url, tabId: tab.id}};
+      if (!tab.pinned) await chrome.tabs.update(tab.id, {{pinned: true}});
     }} else {{
-      await chrome.tabs.create({{url: url, pinned: true}});
+      const created = await chrome.tabs.create({{url: url, pinned: true}});
+      next[origin] = {{url: url, tabId: created.id}};
     }}
   }}
+  await writeSlots(next);
 }}
-chrome.tabs.onRemoved.addListener(async (tabId, info) => {{
-  const tabs = await chrome.tabs.query({{}});
-  const closed = tabs.find((tab) => tab.id === tabId);
-  const url = info && info.url ? info.url : "";
-  const host = siteOf(url);
+const recreate = new Set();
+chrome.tabs.onRemoved.addListener(async (tabId) => {{
+  const slots = await readSlots();
+  let origin = "";
+  Object.keys(slots).forEach((key) => {{ if (slots[key].tabId === tabId) origin = key; }});
+  if (!origin) return;
+  const slot = slots[origin];
+  delete slots[origin];
+  await writeSlots(slots);
+  const host = siteOf(slot.url);
   if (host) {{
     const still = (await chrome.tabs.query({{}})).some((tab) => siteOf(tab.url || "") === host);
-    if (!still) {{
-      const timer = setTimeout(() => wipe(host), grace);
-      pending.set(host, timer);
-    }}
+    if (!still) pending.set(host, setTimeout(() => wipe(host), grace));
   }}
-  const wanted = await pins();
-  if (url && wanted.indexOf(url) !== -1) {{
-    setTimeout(() => chrome.tabs.create({{url: url, pinned: true}}), 400);
-  }}
-}});
-chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {{
-  if (change.pinned === false) {{
+  if (recreate.has(origin)) return;
+  recreate.add(origin);
+  setTimeout(async () => {{
+    recreate.delete(origin);
     const wanted = await pins();
-    if (wanted.indexOf(tab.url || "") !== -1) await chrome.tabs.update(tabId, {{pinned: true}});
+    if (!wanted.some((url) => originOf(url) === origin)) return;
+    const live = await chrome.tabs.query({{}});
+    if (live.some((tab) => originOf(tab.url || tab.pendingUrl || "") === origin)) return;
+    const created = await chrome.tabs.create({{url: slot.url, pinned: true}});
+    const fresh = await readSlots();
+    fresh[origin] = {{url: slot.url, tabId: created.id}};
+    await writeSlots(fresh);
+  }}, 500);
+}});
+let suppressWelcome = true;
+const boot = Date.now();
+function unsolicited(url) {{
+  const lower = (url || "").toLowerCase();
+  if (!lower || lower.indexOf("127.0.0.1") !== -1 || lower.indexOf("localhost") !== -1) return false;
+  if (lower.indexOf("chrome-extension://") === 0) {{
+    const path = lower.split("/").slice(3).join("/");
+    return ["welcome","install","onboard","first-run","first_run","changelog","update","options"].some((needle) => path.indexOf(needle) !== -1);
   }}
-  const host = siteOf(tab.url || "");
+  const host = lower.split("://")[1] ? lower.split("://")[1].split("/")[0] : "";
+  if (host.indexOf("mrfdev.com") !== -1 && lower.indexOf("enhancer-for-youtube") !== -1) return true;
+  if (host.indexOf("malwarebytes.com") !== -1 && lower.indexOf("browser-guard") !== -1) return true;
+  if (host.indexOf("tampermonkey.net") !== -1 && (lower.indexOf("installed") !== -1 || lower.indexOf("changelog") !== -1)) return true;
+  return host.indexOf("bitwarden.com") !== -1 && lower.indexOf("welcome") !== -1;
+}}
+function maybeCloseWelcome(tabId, url, opener) {{
+  if (!suppressWelcome || Date.now() - boot > 15000 || opener != null) return;
+  if (unsolicited(url)) chrome.tabs.remove(tabId).catch(() => {{}});
+}}
+chrome.tabs.onCreated.addListener((tab) => {{
+  maybeCloseWelcome(tab.id, tab.pendingUrl || tab.url || "", tab.openerTabId);
+}});
+chrome.tabs.onUpdated.addListener((tabId, change, tab) => {{
+  const host = siteOf(tab.url || change.url || "");
   if (host && pending.has(host)) {{
     clearTimeout(pending.get(host));
     pending.delete(host);
   }}
+  if (change.url) maybeCloseWelcome(tabId, change.url, tab.openerTabId);
 }});
-chrome.runtime.onStartup.addListener(() => {{ restorePins(); }});
-chrome.runtime.onInstalled.addListener(() => {{ restorePins(); }});
+async function armWelcome() {{
+  try {{
+    const response = await fetch("http://127.0.0.1:" + port + "/api/privacy/welcome-guard");
+    const data = await response.json();
+    suppressWelcome = data.enabled !== false;
+  }} catch (err) {{}}
+  const stored = await chrome.storage.local.get("startup_welcome_guard_armed");
+  if (!stored.startup_welcome_guard_armed) {{
+    await chrome.storage.local.set({{startup_welcome_guard_armed: true}});
+  }}
+}}
+chrome.runtime.onStartup.addListener(() => {{ restorePins(); armWelcome(); }});
+chrome.runtime.onInstalled.addListener(() => {{ restorePins(); armWelcome(); }});
 setTimeout(restorePins, 1200);
+armWelcome();
 "#
         ),
     )
@@ -347,6 +515,7 @@ a.tile {{ display:block; padding:14px; border-radius:12px; background:var(--pane
 <div class="pills">
 <a class="pill" id="shield" href="http://127.0.0.1:{port}/">Privacy Shield</a>
 <a class="pill" id="memory" href="http://127.0.0.1:{port}/">Memory Saver</a>
+<a class="pill" id="update" href="http://127.0.0.1:{port}/" style="display:none">Update available</a>
 <a class="pill" href="http://127.0.0.1:{port}/">Control Center</a>
 </div>
 </main>
@@ -369,6 +538,13 @@ fetch("http://127.0.0.1:" + port + "/api/speed-dial").then(r => r.json()).then(d
     a.textContent = tile.title;
     tiles.appendChild(a);
   }});
+}}).catch(() => {{}});
+fetch("http://127.0.0.1:" + port + "/api/updates/live").then(r => r.json()).then(update => {{
+  if (update && update.update_available) {{
+    const pill = document.getElementById("update");
+    pill.style.display = "inline-block";
+    pill.textContent = "Update " + (update.latest_version || "") + " available";
+  }}
 }}).catch(() => {{}});
 fetch("http://127.0.0.1:" + port + "/api/search/live").then(r => r.json()).then(search => {{
   if (search && search.label) document.getElementById("tag").textContent = search.label;
@@ -446,6 +622,77 @@ mod tests {
         let urls =
             permanent_pin_startup_urls(&["https://gmail.com".into(), "https://gmail.com".into()]);
         assert_eq!(urls, vec!["https://gmail.com/".to_string()]);
+        let open = [(4u32, "https://gmail.com/mail/u/0/#inbox".into(), true)];
+        let startup = startup_pin_actions(&["https://gmail.com".into()], &open);
+        assert_eq!(
+            startup,
+            vec![PinAction::Adopt {
+                tab_id: 4,
+                pin: false
+            }]
+        );
+        assert!(updated_pin_action().is_none());
+        assert_eq!(
+            removed_pin_action(4, &[("https://gmail.com/".into(), 4)], true),
+            Some(PinAction::Create {
+                url: "https://gmail.com/".into()
+            })
+        );
+        assert!(removed_pin_action(4, &[("https://gmail.com/".into(), 4)], false).is_none());
+        assert!(should_close_startup_welcome(
+            "chrome-extension://abc/welcome.html",
+            false,
+            true,
+            true
+        ));
+        assert!(should_close_startup_welcome(
+            "https://www.mrfdev.com/enhancer-for-youtube",
+            false,
+            true,
+            true
+        ));
+        assert!(should_close_startup_welcome(
+            "https://www.malwarebytes.com/browser-guard/installed",
+            false,
+            true,
+            true
+        ));
+        assert!(should_close_startup_welcome(
+            "https://www.tampermonkey.net/installed.php",
+            false,
+            true,
+            true
+        ));
+        assert!(should_close_startup_welcome(
+            "https://bitwarden.com/welcome",
+            false,
+            true,
+            true
+        ));
+        assert!(!should_close_startup_welcome(
+            "http://127.0.0.1:47331/",
+            false,
+            true,
+            true
+        ));
+        assert!(!should_close_startup_welcome(
+            "chrome-extension://abc/welcome.html",
+            true,
+            true,
+            true
+        ));
+        assert!(!should_close_startup_welcome(
+            "https://example.com/",
+            false,
+            true,
+            true
+        ));
+        assert!(!should_close_startup_welcome(
+            "chrome-extension://abc/welcome.html",
+            false,
+            false,
+            true
+        ));
         let dir = crate::util::test_dir("shield");
         let written = write_extension(&dir, 47331).unwrap();
         let manifest = fs::read_to_string(written.join("manifest.json")).unwrap();

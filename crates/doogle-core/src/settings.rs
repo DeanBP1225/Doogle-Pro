@@ -49,6 +49,12 @@ pub struct Settings {
     /// Optional note for a self-hosted Vaultwarden server.
     #[serde(default)]
     pub vaultwarden_url: String,
+    /// GitHub `owner/name` used by the in-browser updater. Empty until set.
+    #[serde(default)]
+    pub github_repo: String,
+    /// Close unsolicited extension welcome tabs during the first seconds of startup.
+    #[serde(default = "default_true")]
+    pub suppress_extension_welcome: bool,
     /// Empty means "this PC's Downloads folder", resolved at launch.
     #[serde(default)]
     pub download_dir: String,
@@ -134,6 +140,8 @@ impl Default for Settings {
             search_engine: String::new(),
             searxng_fallback: default_fallback(),
             vaultwarden_url: String::new(),
+            github_repo: String::new(),
+            suppress_extension_welcome: true,
             download_dir: String::new(),
             ask_where_to_save: false,
             theme: default_theme(),

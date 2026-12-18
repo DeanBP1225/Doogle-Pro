@@ -12,8 +12,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use windows::core::{BOOL, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::core::{BOOL, GUID, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, PROPERTYKEY, WPARAM};
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use windows::Win32::System::Variant::VT_LPWSTR;
+use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -26,6 +29,7 @@ struct Watch {
     browser_pid: u32,
     engine: String,
     icon: String,
+    launcher: String,
     big: isize,
     small: isize,
 }
@@ -62,6 +66,9 @@ pub fn paint_browser_icons(
             browser_pid,
             engine: engine_dir.display().to_string().to_ascii_lowercase(),
             icon: icon_path.display().to_string(),
+            launcher: std::env::current_exe()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default(),
             big,
             small,
         });
@@ -110,11 +117,12 @@ unsafe extern "system" fn enum_window(hwnd: HWND, _: LPARAM) -> BOOL {
             watch.browser_pid,
             watch.engine.clone(),
             watch.icon.clone(),
+            watch.launcher.clone(),
             watch.big,
             watch.small,
         ))
     });
-    let Some((browser_pid, engine, icon, big, small)) = snapshot else {
+    let Some((browser_pid, engine, icon, launcher, big, small)) = snapshot else {
         return BOOL(1);
     };
     if !matches_browser(pid, browser_pid, &engine) {
@@ -137,7 +145,38 @@ unsafe extern "system" fn enum_window(hwnd: HWND, _: LPARAM) -> BOOL {
         );
     }
     let _ = icon;
+    if let Ok(store) = SHGetPropertyStoreForWindow::<IPropertyStore>(hwnd) {
+        let _ = stamp_store(&store, &launcher);
+    }
     BOOL(1)
+}
+
+pub fn stamp_store(store: &IPropertyStore, launcher: &str) -> Result<(), String> {
+    if launcher.is_empty() {
+        return Ok(());
+    }
+    let exe = std::path::Path::new(launcher);
+    set_string(store, crate::install::PID_APP_USER_MODEL_ID, crate::install::APP_USER_MODEL_ID)?;
+    set_string(store, crate::install::PID_RELAUNCH_COMMAND, &crate::install::relaunch_command(exe))?;
+    set_string(store, crate::install::PID_RELAUNCH_DISPLAY_NAME, crate::install::relaunch_display_name())?;
+    set_string(store, crate::install::PID_RELAUNCH_ICON, &crate::install::relaunch_icon_resource(exe))?;
+    unsafe { store.Commit().map_err(|err| err.to_string()) }
+}
+
+fn set_string(store: &IPropertyStore, pid: u32, value: &str) -> Result<(), String> {
+    let mut wide: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
+    let key = PROPERTYKEY {
+        fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3),
+        pid,
+    };
+    unsafe {
+        let mut prop = PROPVARIANT::default();
+        let inner = std::ops::DerefMut::deref_mut(&mut prop.Anonymous.Anonymous);
+        inner.vt = VT_LPWSTR;
+        inner.Anonymous.pwszVal = PWSTR(wide.as_mut_ptr());
+        store.SetValue(&key, &prop).map_err(|err| err.to_string())?;
+    }
+    Ok(())
 }
 
 fn matches_browser(pid: u32, browser_pid: u32, engine: &str) -> bool {

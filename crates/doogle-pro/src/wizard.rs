@@ -122,8 +122,10 @@ struct State {
 unsafe impl Send for State {}
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
+static UPGRADE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-pub fn run() -> i32 {
+pub fn run(upgrade: bool) -> i32 {
+    UPGRADE.store(upgrade, std::sync::atomic::Ordering::Relaxed);
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let icc = INITCOMMONCONTROLSEX {
@@ -249,7 +251,7 @@ unsafe fn build(hwnd: HWND) {
     );
     let request = default_request();
     let detected = detected_ids();
-    let badge = if request.root.exists() {
+    let badge = if UPGRADE.load(std::sync::atomic::Ordering::Relaxed) || request.root.exists() {
         "Upgrade existing install"
     } else {
         "Fresh Install"

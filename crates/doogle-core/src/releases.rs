@@ -205,6 +205,130 @@ pub fn parse_app_manifest(json: &str) -> Result<AppManifest, String> {
     })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupRelease {
+    pub tag: String,
+    pub version: String,
+    pub notes: String,
+    pub html_url: String,
+    pub asset_name: String,
+    pub asset_size: u64,
+    pub download_url: String,
+    pub checksum_name: Option<String>,
+    pub checksum_url: Option<String>,
+}
+
+pub fn github_latest_api(repo: &str) -> Result<String, String> {
+    let repo = repo.trim().trim_matches('/');
+    let mut parts = repo.split('/');
+    let owner = parts.next().unwrap_or("");
+    let name = parts.next().unwrap_or("");
+    if owner.is_empty() || name.is_empty() || parts.next().is_some() {
+        return Err("GitHub repository must look like owner/name".into());
+    }
+    let ok = |text: &str| {
+        !text.is_empty()
+            && text
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.')
+    };
+    if !ok(owner) || !ok(name) {
+        return Err("GitHub repository has unsupported characters".into());
+    }
+    Ok(format!(
+        "https://api.github.com/repos/{owner}/{name}/releases/latest"
+    ))
+}
+
+pub fn parse_setup_release(body: &str) -> Result<SetupRelease, String> {
+    let value: Value = serde_json::from_str(body).map_err(|err| format!("release JSON is invalid: {err}"))?;
+    let tag = value
+        .get("tag_name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let version = tag.trim_start_matches('v').to_string();
+    if version.is_empty() {
+        return Err("release has no tag_name".into());
+    }
+    let assets = value
+        .get("assets")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "release has no assets".to_string())?;
+    let setup = assets
+        .iter()
+        .filter(|asset| is_setup_package(asset.get("name").and_then(Value::as_str).unwrap_or("")))
+        .max_by_key(|asset| setup_rank(asset.get("name").and_then(Value::as_str).unwrap_or("")))
+        .ok_or_else(|| "release has no DoogleProSetup Windows asset".to_string())?;
+    let checksum = assets.iter().find(|asset| {
+        is_checksum_asset(asset.get("name").and_then(Value::as_str).unwrap_or(""))
+    });
+    Ok(SetupRelease {
+        tag,
+        version,
+        notes: value.get("body").and_then(Value::as_str).unwrap_or("").to_string(),
+        html_url: value.get("html_url").and_then(Value::as_str).unwrap_or("").to_string(),
+        asset_name: setup.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+        asset_size: setup.get("size").and_then(Value::as_u64).unwrap_or(0),
+        download_url: setup
+            .get("browser_download_url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        checksum_name: checksum
+            .and_then(|asset| asset.get("name"))
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        checksum_url: checksum
+            .and_then(|asset| asset.get("browser_download_url"))
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    })
+}
+
+fn is_setup_package(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.contains("doogleprosetup")
+        && (name.ends_with(".zip") || name.ends_with(".exe"))
+        && (name.contains("windows") || name.ends_with(".exe"))
+}
+
+fn setup_rank(name: &str) -> u8 {
+    let name = name.to_ascii_lowercase();
+    if name.contains("windows-x64") && name.ends_with(".zip") {
+        3
+    } else if name.ends_with(".zip") {
+        2
+    } else {
+        1
+    }
+}
+
+fn is_checksum_asset(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name == "sha256sums.txt" || name.ends_with(".sha256") || name == "sha256sums"
+}
+
+pub fn sha256_from_sums(text: &str, file_name: &str) -> Option<String> {
+    let wanted = file_name.replace('\\', "/");
+    let wanted_name = wanted.rsplit('/').next().unwrap_or(&wanted);
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let hash = parts.next().unwrap_or("");
+        let name = parts.next().unwrap_or("").trim_start_matches('*');
+        let name = name.rsplit('/').next().unwrap_or(name);
+        if name.eq_ignore_ascii_case(wanted_name) && hash.len() >= 64 {
+            return Some(hash[..64].to_ascii_lowercase());
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,6 +401,37 @@ mod tests {
         assert!(ENGINE_RELEASE_API.contains("ungoogled-software/ungoogled-chromium-windows"));
         assert!(!ENGINE_RELEASE_API.contains("192.168."));
         assert!(UBLOCK_RELEASE_API.contains("gorhill/uBlock"));
+    }
+
+    #[test]
+    fn github_release_picks_the_setup_zip_and_checksum() {
+        let json = r#"{
+          "tag_name": "v1.2.0",
+          "body": "Daily driver fixes",
+          "html_url": "https://github.com/dean-8gr2w/doogle-browser/releases/tag/v1.2.0",
+          "assets": [
+            {"name": "DooglePro-1.2.0-windows-x64.zip", "size": 10, "browser_download_url": "https://example.invalid/portable.zip"},
+            {"name": "DoogleProSetup-1.2.0-windows-x64.exe", "size": 30, "browser_download_url": "https://example.invalid/setup.exe"},
+            {"name": "DoogleProSetup-1.2.0-windows-x64.zip", "size": 20, "browser_download_url": "https://example.invalid/setup.zip"},
+            {"name": "SHA256SUMS.txt", "size": 90, "browser_download_url": "https://example.invalid/SHA256SUMS.txt"}
+          ]
+        }"#;
+        let release = parse_setup_release(json).unwrap();
+        assert_eq!(release.version, "1.2.0");
+        assert_eq!(release.asset_name, "DoogleProSetup-1.2.0-windows-x64.zip");
+        assert_eq!(release.asset_size, 20);
+        assert_eq!(release.checksum_name.as_deref(), Some("SHA256SUMS.txt"));
+        assert!(crate::version::is_newer(&release.version, "1.0.0"));
+        assert!(!crate::version::is_newer("1.0.0", &release.version));
+        let sums = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  DooglePro-1.2.0-windows-x64.zip\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *DoogleProSetup-1.2.0-windows-x64.zip\n";
+        assert_eq!(
+            sha256_from_sums(sums, &release.asset_name).as_deref(),
+            Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+        );
+        assert!(github_latest_api("dean-8gr2w/doogle-browser")
+            .unwrap()
+            .ends_with("/repos/dean-8gr2w/doogle-browser/releases/latest"));
+        assert!(github_latest_api("not a repo").is_err());
     }
 
     #[test]

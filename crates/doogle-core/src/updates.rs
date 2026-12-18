@@ -218,6 +218,93 @@ fn stage_app_update(
     Ok(true)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateJob {
+    pub phase: String,
+    pub received: u64,
+    pub total: u64,
+    pub message: String,
+}
+
+impl UpdateJob {
+    pub fn idle() -> Self {
+        Self {
+            phase: "idle".into(),
+            received: 0,
+            total: 0,
+            message: String::new(),
+        }
+    }
+}
+
+pub fn github_release_view(current: &str, release: &crate::releases::SetupRelease) -> Value {
+    json!({
+        "current_version": current,
+        "latest_version": release.version,
+        "update_available": crate::version::is_newer(&release.version, current),
+        "release_notes": release.notes,
+        "asset_name": release.asset_name,
+        "asset_size": release.asset_size,
+        "download_url": release.download_url,
+        "html_url": release.html_url
+    })
+}
+
+pub fn install_setup_release(
+    updates_root: &Path,
+    release: &crate::releases::SetupRelease,
+    checksum_text: Option<&str>,
+    asset_bytes_ready: &Path,
+) -> Result<PathBuf, String> {
+    if let Some(text) = checksum_text {
+        let expected = crate::releases::sha256_from_sums(text, &release.asset_name)
+            .ok_or_else(|| "checksum file does not list the setup asset".to_string())?;
+        if let Err(err) = verify_file(asset_bytes_ready, &expected) {
+            let _ = fs::remove_file(asset_bytes_ready);
+            return Err(err);
+        }
+    }
+    if release.asset_name.to_ascii_lowercase().ends_with(".exe") {
+        return Ok(asset_bytes_ready.to_path_buf());
+    }
+    let unpacked = updates_root.join("setup-unpacked");
+    let _ = fs::remove_dir_all(&unpacked);
+    engine::extract_zip(asset_bytes_ready, &unpacked)?;
+    find_setup_exe(&unpacked).ok_or_else(|| "the update zip did not contain DoogleProSetup.exe".into())
+}
+
+fn find_setup_exe(root: &Path) -> Option<PathBuf> {
+    let mut found = None;
+    fn walk(dir: &Path, found: &mut Option<PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, found);
+            } else if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(|name| {
+                    let lower = name.to_ascii_lowercase();
+                    lower.starts_with("doogleprosetup") && lower.ends_with(".exe")
+                })
+                .unwrap_or(false)
+            {
+                *found = Some(path);
+            }
+        }
+    }
+    walk(root, &mut found);
+    found
+}
+
+pub fn launch_setup(exe: &Path) -> Result<(), String> {
+    let mut command = std::process::Command::new(exe);
+    command.arg("--upgrade");
+    crate::process::hide_console_window(&mut command);
+    command.spawn().map(|_| ()).map_err(|err| err.to_string())
+}
+
 pub fn render_windows_apply_script(install_dir: &Path, staged_zip: &Path) -> String {
     let install = install_dir.display();
     let staged = staged_zip.display();

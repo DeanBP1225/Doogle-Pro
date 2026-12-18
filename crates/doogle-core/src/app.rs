@@ -133,6 +133,7 @@ fn launch(
         brave_listed: None,
         last_report: None,
         toolbar_note: String::new(),
+        progress: Arc::new(Mutex::new(crate::updates::UpdateJob::idle())),
     }));
     let shutdown = Arc::new(AtomicBool::new(false));
     let server_shutdown = shutdown.clone();
