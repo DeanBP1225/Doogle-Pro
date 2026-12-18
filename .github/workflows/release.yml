@@ -101,6 +101,11 @@ jobs:
             | **Checksums** | `SHA256SUMS.txt` | Verify the zips before you open them. |
 
             Doogle Pro is a free, open-source, unsigned Windows program, so Windows Defender SmartScreen may say "Windows protected your PC" the first time you open it. Choose **More info → Run anyway**, and you can verify the zips with `SHA256SUMS.txt`.
+
+            ## What's fixed in 1.0.3-rc2
+
+            - Privacy Shield's extension manifest version now changes on every Doogle Pro release, so Chromium drops the cached service worker and the welcome-tab blocker actually runs.
+            - Quick Upgrade rewrites the Desktop and Start Menu shortcuts and points them at a new `doogle-<version>.ico`, so Windows 11 stops showing the old icon.
           files: |
             dist/DooglePro-Installer-*-windows-x64.zip
             dist/DooglePro-Portable-*-windows-x64.zip

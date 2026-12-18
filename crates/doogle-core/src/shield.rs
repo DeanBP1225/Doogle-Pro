@@ -316,7 +316,8 @@ pub fn write_extension(dir: &Path, port: u16) -> Result<PathBuf, String> {
         &json!({
             "manifest_version": 3,
             "name": "Doogle Pro Privacy Shield",
-            "version": "1.0.0",
+            "version": crate::version::chromium_extension_version(version),
+            "version_name": version,
             "description": "Rejects cookie banners, clears leftover site data, and restores permanently pinned tabs.",
             "permissions": ["cookies", "tabs", "storage", "alarms", "browsingData", "scripting"],
             "host_permissions": ["<all_urls>", "http://127.0.0.1/*"],
@@ -539,16 +540,32 @@ async function sweepWelcome() {{
   for (const tab of victims) chrome.tabs.remove(tab.id).catch(() => {{}});
 }}
 function scheduleSweeps() {{
-  [0, 500, 1500, 3000, 6000, 12000, 20000].forEach((ms) => setTimeout(sweepWelcome, ms));
+  [0, 500, 1500, 3000, 6000, 12000, 20000].forEach((ms) => setTimeout(() => {{ sweepWelcome().catch(() => {{}}); }}, ms));
+  try {{
+    [0.05, 0.1, 0.2, 0.35].forEach((minutes, index) => {{
+      chrome.alarms.create("doogle-welcome-" + index, {{ delayInMinutes: minutes }});
+    }});
+  }} catch (err) {{}}
+}}
+if (chrome.alarms && chrome.alarms.onAlarm) {{
+  chrome.alarms.onAlarm.addListener((alarm) => {{
+    if (alarm && alarm.name && alarm.name.indexOf("doogle-welcome") === 0) sweepWelcome().catch(() => {{}});
+  }});
 }}
 async function armWelcome() {{
-  pinOrigins = new Set((await pins()).map(originOf).filter(Boolean));
+  try {{
+    pinOrigins = new Set((await pins()).map(originOf).filter(Boolean));
+  }} catch (err) {{
+    pinOrigins = new Set();
+  }}
   try {{
     const response = await fetch("http://127.0.0.1:" + port + "/api/privacy/welcome-guard");
     const data = await response.json();
     suppressWelcome = data.enabled !== false;
   }} catch (err) {{}}
-  await sweepWelcome();
+  try {{
+    await sweepWelcome();
+  }} catch (err) {{}}
 }}
 chrome.tabs.onCreated.addListener((tab) => {{
   maybeCloseWelcome(tab.id, tab.pendingUrl || tab.url || "", tab.title || "", !!tab.pinned);
@@ -912,6 +929,14 @@ mod tests {
         assert!(background.contains("1500"));
         assert!(background.contains("veepn.org"));
         assert!(background.contains("browser-guard"));
+        assert!(background.contains("chrome.alarms"));
+        assert!(background.contains("catch (err)"));
+        let manifest_value: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+        let numeric = manifest_value["version"].as_str().unwrap();
+        assert_eq!(numeric, crate::version::chromium_extension_version(crate::VERSION));
+        assert_eq!(manifest_value["version_name"].as_str(), Some(crate::VERSION));
+        assert!(numeric.split('.').all(|part| part.chars().all(|ch| ch.is_ascii_digit())));
+        assert_ne!(numeric, "1.0.0");
         let popup = fs::read_to_string(written.join("popup.html")).unwrap();
         assert!(popup.contains("About Doogle Pro"));
     }

@@ -34,6 +34,33 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
     cmp_versions(candidate, current) == Ordering::Greater
 }
 
+/// Chromium extension manifests only accept 1–4 numeric components.
+/// `1.0.3-rc1` becomes `1.0.3.1`, `1.0.3-rc2` becomes `1.0.3.2`, and the
+/// final `1.0.3` becomes `1.0.3.100` so it is newer than every rc.
+pub fn chromium_extension_version(version: &str) -> String {
+    let (core, pre) = split_release(version);
+    let mut nums: Vec<u64> = core
+        .split('.')
+        .filter(|part| !part.is_empty() && part.chars().all(|ch| ch.is_ascii_digit()))
+        .filter_map(|part| part.parse().ok())
+        .collect();
+    if nums.is_empty() {
+        nums.push(0);
+    }
+    while nums.len() < 3 {
+        nums.push(0);
+    }
+    nums.truncate(3);
+    let fourth = match pre {
+        Some(pre) => {
+            let digits: String = pre.chars().filter(|ch| ch.is_ascii_digit()).collect();
+            digits.parse::<u64>().unwrap_or(1).clamp(1, 99)
+        }
+        None => 100,
+    };
+    format!("{}.{}.{}.{}", nums[0], nums[1], nums[2], fourth)
+}
+
 /// `1.0.3-rc1` becomes `1.0.3.0` for VERSIONINFO and the application manifest.
 pub fn windows_file_version(version: &str) -> String {
     let numeric = version
@@ -147,5 +174,22 @@ mod tests {
         assert!(!is_newer("1.0.2", "1.0.3-rc1"));
         assert_eq!(windows_file_version("1.0.3-rc1"), "1.0.3.0");
         assert_eq!(windows_file_version("v1.0.3"), "1.0.3.0");
+        assert_eq!(chromium_extension_version("1.0.3-rc1"), "1.0.3.1");
+        assert_eq!(chromium_extension_version("1.0.3-rc2"), "1.0.3.2");
+        assert_eq!(chromium_extension_version("1.0.3"), "1.0.3.100");
+        assert_ne!(
+            chromium_extension_version("1.0.3-rc1"),
+            chromium_extension_version("1.0.3-rc2")
+        );
+        assert_ne!(
+            chromium_extension_version("1.0.3-rc2"),
+            chromium_extension_version("1.0.3")
+        );
+        for sample in ["1.0.3-rc1", "1.0.3-rc2", "1.0.3"] {
+            let numeric = chromium_extension_version(sample);
+            let parts: Vec<_> = numeric.split('.').collect();
+            assert_eq!(parts.len(), 4, "{numeric}");
+            assert!(parts.iter().all(|part| part.chars().all(|ch| ch.is_ascii_digit())));
+        }
     }
 }

@@ -454,12 +454,14 @@ pub fn desktop_shortcut(desktop: &Path, layout: &InstallLayout) -> ShortcutSpec 
 }
 
 fn shortcut(lnk: PathBuf, layout: &InstallLayout) -> ShortcutSpec {
+    shortcut_with_icon(lnk, layout, versioned_icon_path(&layout.root, VERSION))
+}
+
+pub fn shortcut_with_icon(lnk: PathBuf, layout: &InstallLayout, icon: PathBuf) -> ShortcutSpec {
     ShortcutSpec {
         lnk,
         target: layout.exe.clone(),
-        // Icon index 0 of the new executable, so Explorer does not keep a
-        // stale icon from an older standalone doogle.ico.
-        icon: layout.exe.clone(),
+        icon,
         working_dir: layout.root.clone(),
         description: "Doogle Pro".into(),
     }
@@ -474,22 +476,63 @@ pub struct ShortcutRefresh {
     pub notify_update_item: bool,
 }
 
-/// Upgrades always rewrite both shortcuts so the Cavalier icon replaces the
-/// old `D`. A fresh install follows the checkboxes.
-pub fn shortcut_refresh_plan(upgrading: bool, desktop: bool, start_menu: bool) -> ShortcutRefresh {
+/// Quick Upgrade rewrites the Start Menu shortcut, and rewrites the Desktop
+/// shortcut when that checkbox is on or the `.lnk` is already there.
+/// A fresh install follows the checkboxes.
+pub fn shortcut_refresh_plan(
+    upgrading: bool,
+    desktop_requested: bool,
+    start_requested: bool,
+    desktop_exists: bool,
+    start_exists: bool,
+) -> ShortcutRefresh {
     ShortcutRefresh {
-        desktop: upgrading || desktop,
-        start_menu: upgrading || start_menu,
+        desktop: if upgrading {
+            desktop_requested || desktop_exists
+        } else {
+            desktop_requested
+        },
+        start_menu: if upgrading {
+            true
+        } else {
+            start_requested || start_exists
+        },
         icon_index: 0,
         notify_assoc_changed: true,
         notify_update_item: true,
     }
 }
 
+pub fn versioned_icon_name(version: &str) -> String {
+    let safe: String = version
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '.' {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    format!("doogle-{safe}.ico")
+}
+
+pub fn versioned_icon_path(root: &Path, version: &str) -> PathBuf {
+    root.join(versioned_icon_name(version))
+}
+
+pub fn is_stale_versioned_icon(name: &str, current_name: &str) -> bool {
+    name.starts_with("doogle-")
+        && name.ends_with(".ico")
+        && name != "doogle.ico"
+        && name != current_name
+}
+
 pub fn installed_icon_paths(root: &Path) -> Vec<PathBuf> {
     vec![
         root.join("doogle.ico"),
         root.join("assets").join("doogle.ico"),
+        versioned_icon_path(root, VERSION),
     ]
 }
 
@@ -531,14 +574,20 @@ mod tests {
         let desk = desktop_shortcut(desktop, &layout);
         assert!(start.lnk.ends_with("Doogle Pro.lnk"));
         assert_eq!(start.target, layout.exe);
-        assert_eq!(start.icon, layout.exe);
-        assert_eq!(desk.icon, layout.exe);
-        let refresh = shortcut_refresh_plan(true, false, false);
-        assert!(refresh.desktop && refresh.start_menu);
-        assert_eq!(refresh.icon_index, 0);
-        assert!(refresh.notify_assoc_changed && refresh.notify_update_item);
-        assert!(!shortcut_refresh_plan(false, false, true).desktop);
-        assert!(shortcut_refresh_plan(false, false, true).start_menu);
+        let icon_name = versioned_icon_name(VERSION);
+        assert_eq!(start.icon, layout.root.join(&icon_name));
+        assert_eq!(desk.icon, layout.root.join(&icon_name));
+        assert!(is_stale_versioned_icon("doogle-1.0.3-rc1.ico", &icon_name));
+        assert!(!is_stale_versioned_icon("doogle.ico", &icon_name));
+        assert!(!is_stale_versioned_icon(&icon_name, &icon_name));
+        let upgrade = shortcut_refresh_plan(true, false, false, true, true);
+        assert!(upgrade.desktop && upgrade.start_menu);
+        assert!(shortcut_refresh_plan(true, false, false, false, false).start_menu);
+        assert!(!shortcut_refresh_plan(true, false, false, false, false).desktop);
+        assert_eq!(upgrade.icon_index, 0);
+        assert!(upgrade.notify_assoc_changed && upgrade.notify_update_item);
+        assert!(!shortcut_refresh_plan(false, false, true, false, false).desktop);
+        assert!(shortcut_refresh_plan(false, false, true, false, false).start_menu);
         let icons = installed_icon_paths(&layout.root);
         assert!(icons.iter().any(|path| path.ends_with("doogle.ico")));
         assert_eq!(desk.target, layout.exe);
@@ -546,7 +595,7 @@ mod tests {
         assert_eq!(entry.key, UNINSTALL_KEY);
         assert!(entry.uninstall_string.contains("DoogleProSetup.exe"));
         assert!(entry.uninstall_string.contains("--uninstall"));
-        assert_eq!(entry.display_version, "1.0.3-rc1");
+        assert_eq!(entry.display_version, "1.0.3-rc2");
         assert_eq!(APP_USER_MODEL_ID, "DooglePro.Browser");
         assert_eq!(APP_USER_MODEL_FMTID, "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}");
         assert_eq!(PID_RELAUNCH_COMMAND, 2);
@@ -630,12 +679,12 @@ mod tests {
         assert_eq!(upgrade.github_repo, "dean-8gr2w/doogle-browser");
         std::fs::write(dir.join("DooglePro.exe"), b"MZ").unwrap();
         assert_eq!(remembered_version(&dir.join("missing"), &dir).as_deref(), Some("1.0.0"));
-        assert_eq!(upgrade_banner("1.0.2", "1.0.3-rc1"), "Upgrade: v1.0.2 → v1.0.3-rc1");
+        assert_eq!(upgrade_banner("1.0.3-rc1", "1.0.3-rc2"), "Upgrade: v1.0.3-rc1 → v1.0.3-rc2");
         let mut older = crate::settings::Settings::default();
         older.github_repo.clear();
         let seeded_blank = InstallerFile::from_settings(&older, Path::new(r"C:\DooglePro"));
         assert_eq!(seeded_blank.github_repo, crate::settings::DEFAULT_GITHUB_REPO);
-        assert_eq!(crate::VERSION, "1.0.3-rc1");
+        assert_eq!(crate::VERSION, "1.0.3-rc2");
         assert!(!settings.clear_feed);
         assert_eq!(settings.password_default, "proton");
         assert!(settings.password_proton);

@@ -149,6 +149,15 @@ pub(crate) fn perform_install(
     let roaming = dirs_roaming()?;
     let desktop = dirs_desktop()?;
     let layout = doogle_core::install::layout_at(&request.root);
+    let profile = roaming.join("DooglePro");
+    let desktop_lnk = desktop.join("Doogle Pro.lnk");
+    let start_lnk = doogle_core::install::start_menu_shortcut(&roaming, &layout).lnk;
+    let already_installed = layout.exe.is_file()
+        || layout.setup.is_file()
+        || profile.join("installer.ini").is_file()
+        || profile.join("settings.json").is_file()
+        || desktop_lnk.is_file()
+        || start_lnk.is_file();
     progress(18, "Copying Doogle Pro");
     std::fs::create_dir_all(layout.root.join("assets")).map_err(|err| err.to_string())?;
     std::fs::create_dir_all(layout.root.join("scripts")).map_err(|err| err.to_string())?;
@@ -167,6 +176,17 @@ pub(crate) fn perform_install(
     std::fs::write(&layout.logo, include_bytes!("../../../assets/doogle.svg"))
         .map_err(|err| err.to_string())?;
     let icon = icon_bytes();
+    let versioned_name = doogle_core::install::versioned_icon_name(doogle_core::VERSION);
+    let versioned_icon = layout.root.join(&versioned_name);
+    if let Ok(entries) = std::fs::read_dir(&layout.root) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if doogle_core::install::is_stale_versioned_icon(&name, &versioned_name) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    std::fs::write(&versioned_icon, icon).map_err(|err| err.to_string())?;
     std::fs::write(&layout.icon, icon).map_err(|err| err.to_string())?;
     std::fs::write(layout.root.join("doogle.ico"), icon).map_err(|err| err.to_string())?;
     std::fs::write(
@@ -176,24 +196,26 @@ pub(crate) fn perform_install(
     .map_err(|err| err.to_string())?;
     progress(48, "Doogle Pro icon is embedded in the program");
     let mut notes = Vec::new();
-    let profile = roaming.join("DooglePro");
-    let upgrading = profile.join("installer.ini").is_file() || profile.join("settings.json").is_file();
     let refresh = doogle_core::install::shortcut_refresh_plan(
-        upgrading,
+        already_installed,
         request.desktop_shortcut,
         request.start_menu_shortcut,
+        desktop_lnk.is_file(),
+        start_lnk.is_file(),
     );
     let mut refreshed = Vec::new();
     if refresh.start_menu {
         progress(58, "Refreshing the Start Menu shortcut");
-        let spec = doogle_core::install::start_menu_shortcut(&roaming, &layout);
+        let mut spec = doogle_core::install::start_menu_shortcut(&roaming, &layout);
+        spec.icon = versioned_icon.clone();
         write_shortcut(&spec)?;
         refreshed.push(spec.lnk);
         notes.push("Start Menu shortcut".to_string());
     }
     if refresh.desktop {
         progress(66, "Refreshing the Desktop shortcut");
-        let spec = doogle_core::install::desktop_shortcut(&desktop, &layout);
+        let mut spec = doogle_core::install::desktop_shortcut(&desktop, &layout);
+        spec.icon = versioned_icon.clone();
         write_shortcut(&spec)?;
         refreshed.push(spec.lnk);
         notes.push("Desktop shortcut".to_string());
@@ -370,12 +392,16 @@ fn write_shortcut(spec: &doogle_core::install::ShortcutSpec) -> Result<(), Strin
             .map_err(|err| err.to_string())?;
         link.SetDescription(PCWSTR(description.as_ptr()))
             .map_err(|err| err.to_string())?;
-        let store: windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore =
-            link.cast().map_err(|err| err.to_string())?;
-        doogle_core::winicon::stamp_store(&store, &spec.target.display().to_string())?;
         let file: IPersistFile = link.cast().map_err(|err| err.to_string())?;
+        // Save before the property store. A failed stamp used to return
+        // without writing the .lnk, so Quick Upgrade left the old D icon.
         file.Save(PCWSTR(lnk.as_ptr()), true)
             .map_err(|err| err.to_string())?;
+        if let Ok(store) = link.cast::<windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore>() {
+            if doogle_core::winicon::stamp_store(&store, &spec.target.display().to_string()).is_ok() {
+                let _ = file.Save(PCWSTR(lnk.as_ptr()), true);
+            }
+        }
     }
     Ok(())
 }
