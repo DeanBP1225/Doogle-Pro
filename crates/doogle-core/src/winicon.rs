@@ -13,16 +13,19 @@ use std::thread;
 use std::time::Duration;
 
 use windows::core::{BOOL, GUID, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, PROPERTYKEY, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HINSTANCE, HWND, LPARAM, PROPERTYKEY, WPARAM};
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Variant::VT_LPWSTR;
-use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::UI::Shell::ExtractIconExW;
+use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowThreadProcessId, IsWindowVisible, LoadImageW, SendMessageW, HICON,
-    ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_LOADFROMFILE, WM_SETICON,
+    EnumWindows, GetSystemMetrics, GetWindowThreadProcessId, IsWindowVisible, LoadImageW,
+    SendMessageW, HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_LOADFROMFILE, SM_CXICON, SM_CXSMICON,
+    WM_SETICON,
 };
 
 struct Watch {
@@ -55,11 +58,19 @@ pub fn paint_browser_icons(
     icon_path: PathBuf,
 ) {
     let wide = to_wide(&icon_path);
-    let big = load_icon(&wide, 32);
-    let small = load_icon(&wide, 16);
-    if big == 0 && small == 0 {
-        return;
-    }
+    let (embedded_big, embedded_small) = load_embedded_icons();
+    let big_size = unsafe { GetSystemMetrics(SM_CXICON).max(32) };
+    let small_size = unsafe { GetSystemMetrics(SM_CXSMICON).max(16) };
+    let big = if embedded_big != 0 {
+        embedded_big
+    } else {
+        load_icon(&wide, big_size)
+    };
+    let small = if embedded_small != 0 {
+        embedded_small
+    } else {
+        load_icon(&wide, small_size)
+    };
     let slot = WATCH.get_or_init(|| Mutex::new(None));
     if let Ok(mut guard) = slot.lock() {
         *guard = Some(Watch {
@@ -78,6 +89,56 @@ pub fn paint_browser_icons(
             let _ = EnumWindows(Some(enum_window), LPARAM(0));
         }
         thread::sleep(Duration::from_millis(400));
+    }
+}
+
+fn load_embedded_icons() -> (isize, isize) {
+    unsafe {
+        let big_size = GetSystemMetrics(SM_CXICON).max(32);
+        let small_size = GetSystemMetrics(SM_CXSMICON).max(16);
+        if let Ok(module) = GetModuleHandleW(PCWSTR::null()) {
+            let instance = HINSTANCE(module.0);
+            let big = LoadImageW(
+                Some(instance),
+                PCWSTR(1 as *const u16),
+                IMAGE_ICON,
+                big_size,
+                big_size,
+                Default::default(),
+            )
+            .map(|handle| handle.0 as isize)
+            .unwrap_or(0);
+            let small = LoadImageW(
+                Some(instance),
+                PCWSTR(1 as *const u16),
+                IMAGE_ICON,
+                small_size,
+                small_size,
+                Default::default(),
+            )
+            .map(|handle| handle.0 as isize)
+            .unwrap_or(0);
+            if big != 0 || small != 0 {
+                return (big, small);
+            }
+        }
+        let Ok(exe) = std::env::current_exe() else {
+            return (0, 0);
+        };
+        let wide = to_wide(&exe);
+        let mut large = HICON(std::ptr::null_mut());
+        let mut small = HICON(std::ptr::null_mut());
+        let count = ExtractIconExW(
+            PCWSTR(wide.as_ptr()),
+            0,
+            Some(&mut large),
+            Some(&mut small),
+            1,
+        );
+        if count == 0 {
+            return (0, 0);
+        }
+        (large.0 as isize, small.0 as isize)
     }
 }
 

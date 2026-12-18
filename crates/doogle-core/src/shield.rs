@@ -181,33 +181,66 @@ pub fn welcome_url_is_unsolicited(url: &str) -> bool {
             .iter()
             .any(|needle| path.contains(needle));
     }
-    let host = lower
-        .split("://")
-        .nth(1)
-        .unwrap_or(&lower)
-        .split('/')
-        .next()
-        .unwrap_or("");
-    if host.contains("mrfdev.com") && lower.contains("enhancer-for-youtube") {
+    let (host, path) = host_and_path(&lower);
+    if host.contains("mrfdev.com")
+        && (lower.contains("enhancer-for-youtube") || path.contains("how-to-use"))
+    {
         return true;
     }
     if host.contains("malwarebytes.com") && lower.contains("browser-guard") {
         return true;
     }
-    if host.contains("tampermonkey.net") && (lower.contains("installed") || lower.contains("changelog"))
-    {
+    if host.contains("tampermonkey.net") {
         return true;
     }
-    host.contains("bitwarden.com") && lower.contains("welcome")
+    if host.contains("veepn.com") {
+        return path.is_empty()
+            || path == "/"
+            || path.contains("thank")
+            || path.contains("install")
+            || path.contains("welcome");
+    }
+    if host.contains("bitwarden.com") && lower.contains("welcome") {
+        return true;
+    }
+    let full_path = format!("/{path}");
+    [
+        "/thank-you",
+        "/thanks-for-installing",
+        "/welcome",
+        "/installed",
+        "/onboarding",
+        "/first-run",
+        "/how-to-use",
+    ]
+    .iter()
+    .any(|needle| full_path.contains(needle))
 }
 
+fn host_and_path(url: &str) -> (&str, &str) {
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    (host, path)
+}
+
+/// Close a startup welcome tab only when it appeared after the restored session,
+/// is not pinned, and is not one of the user's permanent pins.
 pub fn should_close_startup_welcome(
     url: &str,
     has_opener: bool,
     within_window: bool,
     enabled: bool,
+    pinned: bool,
+    already_restored: bool,
+    permanent_pin: bool,
 ) -> bool {
-    enabled && within_window && !has_opener && welcome_url_is_unsolicited(url)
+    enabled
+        && within_window
+        && !has_opener
+        && !pinned
+        && !already_restored
+        && !permanent_pin
+        && welcome_url_is_unsolicited(url)
 }
 
 pub fn permanent_pin_startup_urls(pins: &[String]) -> Vec<String> {
@@ -408,25 +441,35 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {{
 }});
 let suppressWelcome = true;
 const boot = Date.now();
+const restoredIds = new Set();
+let pinOrigins = new Set();
 function unsolicited(url) {{
   const lower = (url || "").toLowerCase();
   if (!lower || lower.indexOf("127.0.0.1") !== -1 || lower.indexOf("localhost") !== -1) return false;
+  const path = lower.split("://")[1] ? lower.split("://")[1].split("/").slice(1).join("/") : "";
+  const host = lower.split("://")[1] ? lower.split("://")[1].split("/")[0] : "";
   if (lower.indexOf("chrome-extension://") === 0) {{
-    const path = lower.split("/").slice(3).join("/");
     return ["welcome","install","onboard","first-run","first_run","changelog","update","options"].some((needle) => path.indexOf(needle) !== -1);
   }}
-  const host = lower.split("://")[1] ? lower.split("://")[1].split("/")[0] : "";
-  if (host.indexOf("mrfdev.com") !== -1 && lower.indexOf("enhancer-for-youtube") !== -1) return true;
+  if (host.indexOf("mrfdev.com") !== -1 && (lower.indexOf("enhancer-for-youtube") !== -1 || path.indexOf("how-to-use") !== -1)) return true;
   if (host.indexOf("malwarebytes.com") !== -1 && lower.indexOf("browser-guard") !== -1) return true;
-  if (host.indexOf("tampermonkey.net") !== -1 && (lower.indexOf("installed") !== -1 || lower.indexOf("changelog") !== -1)) return true;
-  return host.indexOf("bitwarden.com") !== -1 && lower.indexOf("welcome") !== -1;
+  if (host.indexOf("tampermonkey.net") !== -1) return true;
+  if (host.indexOf("veepn.com") !== -1 && (path === "" || path.indexOf("thank") !== -1 || path.indexOf("install") !== -1 || path.indexOf("welcome") !== -1)) return true;
+  if (host.indexOf("bitwarden.com") !== -1 && lower.indexOf("welcome") !== -1) return true;
+  return ["/thank-you","/thanks-for-installing","/welcome","/installed","/onboarding","/first-run","/how-to-use"].some((needle) => path.indexOf(needle.slice(1)) !== -1);
 }}
-function maybeCloseWelcome(tabId, url, opener) {{
-  if (!suppressWelcome || Date.now() - boot > 15000 || opener != null) return;
+function maybeCloseWelcome(tabId, url, opener, pinned) {{
+  if (!suppressWelcome || Date.now() - boot > 20000 || opener != null) return;
+  if (pinned || restoredIds.has(tabId) || pinOrigins.has(originOf(url))) return;
   if (unsolicited(url)) chrome.tabs.remove(tabId).catch(() => {{}});
 }}
+async function snapshotSession() {{
+  const tabs = await chrome.tabs.query({{}});
+  tabs.forEach((tab) => restoredIds.add(tab.id));
+  pinOrigins = new Set((await pins()).map(originOf).filter(Boolean));
+}}
 chrome.tabs.onCreated.addListener((tab) => {{
-  maybeCloseWelcome(tab.id, tab.pendingUrl || tab.url || "", tab.openerTabId);
+  maybeCloseWelcome(tab.id, tab.pendingUrl || tab.url || "", tab.openerTabId, !!tab.pinned);
 }});
 chrome.tabs.onUpdated.addListener((tabId, change, tab) => {{
   const host = siteOf(tab.url || change.url || "");
@@ -434,9 +477,10 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => {{
     clearTimeout(pending.get(host));
     pending.delete(host);
   }}
-  if (change.url) maybeCloseWelcome(tabId, change.url, tab.openerTabId);
+  if (change.url) maybeCloseWelcome(tabId, change.url, tab.openerTabId, !!tab.pinned);
 }});
 async function armWelcome() {{
+  await snapshotSession();
   try {{
     const response = await fetch("http://127.0.0.1:" + port + "/api/privacy/welcome-guard");
     const data = await response.json();
@@ -640,59 +684,62 @@ mod tests {
             })
         );
         assert!(removed_pin_action(4, &[("https://gmail.com/".into(), 4)], false).is_none());
-        assert!(should_close_startup_welcome(
-            "chrome-extension://abc/welcome.html",
+        let close = |url| should_close_startup_welcome(url, false, true, true, false, false, false);
+        assert!(close("chrome-extension://abc/welcome.html"));
+        assert!(close("https://www.mrfdev.com/enhancer-for-youtube"));
+        assert!(close("https://www.mrfdev.com/how-to-use/enhancer-for-youtube"));
+        assert!(close("https://my.malwarebytes.com/public/browser-guard"));
+        assert!(close("https://veepn.com/thank-you-for-installing"));
+        assert!(close("https://www.tampermonkey.net/"));
+        assert!(close("https://www.tampermonkey.net/changelog.php"));
+        assert!(close("https://bitwarden.com/welcome"));
+        assert!(close("https://example.com/thanks-for-installing"));
+        assert!(!should_close_startup_welcome(
+            "https://my.malwarebytes.com/public/browser-guard",
             false,
             true,
-            true
+            true,
+            true,
+            false,
+            false
         ));
-        assert!(should_close_startup_welcome(
+        assert!(!should_close_startup_welcome(
+            "https://www.tampermonkey.net/",
+            false,
+            true,
+            true,
+            false,
+            true,
+            false
+        ));
+        assert!(!should_close_startup_welcome(
             "https://www.mrfdev.com/enhancer-for-youtube",
             false,
             true,
-            true
-        ));
-        assert!(should_close_startup_welcome(
-            "https://www.malwarebytes.com/browser-guard/installed",
-            false,
             true,
-            true
-        ));
-        assert!(should_close_startup_welcome(
-            "https://www.tampermonkey.net/installed.php",
             false,
-            true,
-            true
-        ));
-        assert!(should_close_startup_welcome(
-            "https://bitwarden.com/welcome",
             false,
-            true,
             true
         ));
-        assert!(!should_close_startup_welcome(
-            "http://127.0.0.1:47331/",
-            false,
-            true,
-            true
-        ));
+        assert!(!should_close_startup_welcome("http://127.0.0.1:47331/", false, true, true, false, false, false));
         assert!(!should_close_startup_welcome(
             "chrome-extension://abc/welcome.html",
             true,
             true,
-            true
-        ));
-        assert!(!should_close_startup_welcome(
-            "https://example.com/",
-            false,
             true,
-            true
+            false,
+            false,
+            false
         ));
+        assert!(!should_close_startup_welcome("https://example.com/", false, true, true, false, false, false));
         assert!(!should_close_startup_welcome(
             "chrome-extension://abc/welcome.html",
             false,
             false,
-            true
+            true,
+            false,
+            false,
+            false
         ));
         let dir = crate::util::test_dir("shield");
         let written = write_extension(&dir, 47331).unwrap();
