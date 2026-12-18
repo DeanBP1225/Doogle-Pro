@@ -1,6 +1,7 @@
-//! Numeric version ordering for Chromium tags (`159.0.8154.58-1.1`) and
-//! Doogle Pro releases (`1.0.0`). Hyphens are revision separators, not
-//! semver pre-release markers. The beta channel is a separate field.
+//! Version ordering for Chromium tags (`159.0.8154.58-1.1`) and Doogle Pro
+//! releases (`1.0.3-rc1`). A hyphen suffix that contains a letter is a SemVer
+//! pre-release, so `1.0.3` is newer than `1.0.3-rc1`. A purely numeric suffix
+//! stays a Chromium revision, so `159.0.8154.58-1.2` is newer than `-1.1`.
 
 use std::cmp::Ordering;
 
@@ -10,30 +11,97 @@ enum Part {
     Text(String),
 }
 
-fn parts(version: &str) -> Vec<Part> {
-    version
-        .trim()
-        .trim_start_matches('v')
-        .split(|ch: char| ch == '.' || ch == '-' || ch == '+')
-        .filter(|part| !part.is_empty())
-        .map(|part| {
-            if part.chars().all(|ch| ch.is_ascii_digit()) {
-                Part::Num(part.parse().unwrap_or(u64::MAX))
-            } else {
-                Part::Text(part.to_ascii_lowercase())
-            }
-        })
-        .collect()
+pub fn is_prerelease(version: &str) -> bool {
+    split_release(version).1.is_some()
 }
 
 pub fn cmp_versions(left: &str, right: &str) -> Ordering {
-    let left_parts = parts(left);
-    let right_parts = parts(right);
-    let len = left_parts.len().max(right_parts.len());
+    let (left_core, left_pre) = split_release(left);
+    let (right_core, right_pre) = split_release(right);
+    let core = cmp_parts(&parts(&left_core), &parts(&right_core));
+    if core != Ordering::Equal {
+        return core;
+    }
+    match (left_pre, right_pre) {
+        (None, None) => Ordering::Equal,
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(left_pre), Some(right_pre)) => cmp_parts(&pre_parts(&left_pre), &pre_parts(&right_pre)),
+    }
+}
+
+pub fn is_newer(candidate: &str, current: &str) -> bool {
+    cmp_versions(candidate, current) == Ordering::Greater
+}
+
+/// `1.0.3-rc1` becomes `1.0.3.0` for VERSIONINFO and the application manifest.
+pub fn windows_file_version(version: &str) -> String {
+    let numeric = version
+        .trim()
+        .trim_start_matches('v')
+        .split(['-', '+'])
+        .next()
+        .unwrap_or("0");
+    let mut parts: Vec<&str> = numeric
+        .split('.')
+        .filter(|part| !part.is_empty() && part.chars().all(|ch| ch.is_ascii_digit()))
+        .collect();
+    if parts.is_empty() {
+        parts.push("0");
+    }
+    while parts.len() < 4 {
+        parts.push("0");
+    }
+    parts.truncate(4);
+    parts.join(".")
+}
+
+fn split_release(version: &str) -> (String, Option<String>) {
+    let version = version
+        .trim()
+        .trim_start_matches('v')
+        .split('+')
+        .next()
+        .unwrap_or("")
+        .trim();
+    if let Some((core, pre)) = version.split_once('-') {
+        if pre.chars().any(|ch| ch.is_ascii_alphabetic()) {
+            return (core.to_string(), Some(pre.to_string()));
+        }
+    }
+    (version.to_string(), None)
+}
+
+fn parts(version: &str) -> Vec<Part> {
+    version
+        .split(|ch: char| ch == '.' || ch == '-')
+        .filter(|part| !part.is_empty())
+        .map(part_value)
+        .collect()
+}
+
+fn pre_parts(version: &str) -> Vec<Part> {
+    version
+        .split('.')
+        .filter(|part| !part.is_empty())
+        .map(part_value)
+        .collect()
+}
+
+fn part_value(part: &str) -> Part {
+    if part.chars().all(|ch| ch.is_ascii_digit()) {
+        Part::Num(part.parse().unwrap_or(u64::MAX))
+    } else {
+        Part::Text(part.to_ascii_lowercase())
+    }
+}
+
+fn cmp_parts(left: &[Part], right: &[Part]) -> Ordering {
+    let len = left.len().max(right.len());
     for index in 0..len {
         let ordering = match (
-            left_parts.get(index).cloned().unwrap_or(Part::Num(0)),
-            right_parts.get(index).cloned().unwrap_or(Part::Num(0)),
+            left.get(index).cloned().unwrap_or(Part::Num(0)),
+            right.get(index).cloned().unwrap_or(Part::Num(0)),
         ) {
             (Part::Num(a), Part::Num(b)) => a.cmp(&b),
             (Part::Text(a), Part::Text(b)) => a.cmp(&b),
@@ -45,10 +113,6 @@ pub fn cmp_versions(left: &str, right: &str) -> Ordering {
         }
     }
     Ordering::Equal
-}
-
-pub fn is_newer(candidate: &str, current: &str) -> bool {
-    cmp_versions(candidate, current) == Ordering::Greater
 }
 
 #[cfg(test)]
@@ -68,5 +132,20 @@ mod tests {
         assert!(is_newer("159.0.8154.58-1.2", "159.0.8154.58-1.1"));
         assert!(!is_newer("159.0.8154.58-1.1", "159.0.8154.58-1.1"));
         assert!(is_newer("v1.2.0", "1.1.9"));
+    }
+
+    #[test]
+    fn release_candidates_sort_below_the_final_release() {
+        assert!(is_prerelease("1.0.3-rc1"));
+        assert!(is_prerelease("v1.0.3-rc1"));
+        assert!(!is_prerelease("1.0.3"));
+        assert!(!is_prerelease("159.0.8154.58-1.1"));
+        assert!(is_newer("1.0.3-rc1", "1.0.2"));
+        assert!(is_newer("1.0.3", "1.0.3-rc1"));
+        assert!(is_newer("1.0.3-rc2", "1.0.3-rc1"));
+        assert!(!is_newer("1.0.3-rc1", "1.0.3"));
+        assert!(!is_newer("1.0.2", "1.0.3-rc1"));
+        assert_eq!(windows_file_version("1.0.3-rc1"), "1.0.3.0");
+        assert_eq!(windows_file_version("v1.0.3"), "1.0.3.0");
     }
 }

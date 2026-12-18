@@ -410,6 +410,13 @@ pub fn copy_user_extensions_named(profile: &Path, dest_root: &Path, prefix: &str
 }
 
 fn copy_dir_readonly(source: &Path, dest: &Path) -> Result<(), String> {
+    if dest.join("manifest.json").is_file() && source.join("manifest.json").is_file() {
+        let existing = fs::read(dest.join("manifest.json")).ok();
+        let incoming = fs::read(source.join("manifest.json")).ok();
+        if existing.is_some() && existing == incoming {
+            return Ok(());
+        }
+    }
     fs::create_dir_all(dest).map_err(|err| err.to_string())?;
     for entry in fs::read_dir(source).map_err(|err| err.to_string())? {
         let entry = entry.map_err(|err| err.to_string())?;

@@ -106,6 +106,9 @@ pub struct Settings {
     pub memory_keep_awake: Vec<String>,
     #[serde(default)]
     pub speed_dial: Vec<SpeedDial>,
+    /// Bundled Clear Feed extension. Off until the user opts in.
+    #[serde(default)]
+    pub clear_feed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -168,6 +171,7 @@ impl Default for Settings {
             memory_saver: default_memory(),
             memory_keep_awake: Vec::new(),
             speed_dial: Vec::new(),
+            clear_feed: false,
         }
     }
 }

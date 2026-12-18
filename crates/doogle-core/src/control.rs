@@ -234,6 +234,17 @@ impl ControlCenter {
         if request.path == "/api/speed-dial" && request.method == "GET" {
             return self.speed_dial_response();
         }
+        if request.path == "/api/about" && request.method == "GET" {
+            let state = crate::engine::load_state(&self.layout.engine_root()).unwrap_or_default();
+            let mut response = Response::json(200, json!({
+                "ok": true,
+                "app": {"version": VERSION, "channel": CHANNEL},
+                "engine": {"current": state.current_version, "label": crate::engine::chromium_label(state.current_version.as_deref())},
+                "releases": "https://github.com/DeanBP1225/Doogle-Pro/releases"
+            }));
+            response.extra.push(("Access-Control-Allow-Origin".into(), "*".into()));
+            return response;
+        }
         if request.path == "/api/updates/live" && request.method == "GET" {
             return self.update_live();
         }
@@ -340,7 +351,8 @@ impl ControlCenter {
             "ok": true,
             "app": {"version": VERSION, "channel": CHANNEL},
             "engine": {
-                "current": state.current_version,
+                "current": state.current_version.clone(),
+                "label": crate::engine::chromium_label(state.current_version.as_deref()),
                 "pending": state.pending.as_ref().map(|pending| pending.version.clone()),
                 "previous": state.previous_version,
                 "last_failure": state.last_failure,
@@ -383,6 +395,7 @@ impl ControlCenter {
                 "enabled": self.settings.ublock_enabled,
                 "installed": installed_ublock_dir(&self.layout.extensions_root()).is_some()
             },
+            "clear_feed": self.settings.clear_feed,
             "hardware_acceleration": self.settings.hardware_acceleration,
             "bookmark_bar": self.settings.show_bookmark_bar,
             "profile": self.settings.profile_directory,
@@ -442,6 +455,9 @@ impl ControlCenter {
         }
         if let Some(value) = body.get("suppress_extension_welcome").and_then(Value::as_bool) {
             self.settings.suppress_extension_welcome = value;
+        }
+        if let Some(value) = body.get("clear_feed").and_then(Value::as_bool) {
+            self.settings.clear_feed = value;
         }
         if let Some(dir) = body.get("download_dir").and_then(Value::as_str) {
             self.settings.download_dir = dir.trim().to_string();
@@ -696,9 +712,7 @@ impl ControlCenter {
         let mut body = json!({"ok": true, "summary": summary, "current_version": VERSION, "update_available": false});
         let repo = self.settings.github_repo().to_string();
         if !repo.is_empty() {
-            match crate::releases::github_latest_api(&repo)
-                .and_then(|url| self.fetcher.get_text(&url))
-                .and_then(|text| crate::releases::parse_setup_release(&text))
+            match crate::updates::load_setup_release(&repo, VERSION, self.fetcher.as_ref())
             {
                 Ok(release) => {
                     let view = updates::github_release_view(VERSION, &release);
@@ -730,10 +744,13 @@ impl ControlCenter {
                 json!({"ok": false, "error": "Set the GitHub repository first, like owner/name."}),
             );
         }
-        let api = match crate::releases::github_latest_api(&repo) {
-            Ok(api) => api,
+        let release = match crate::updates::load_setup_release(&repo, VERSION, self.fetcher.as_ref()) {
+            Ok(release) => release,
             Err(err) => return Response::json(400, json!({"ok": false, "error": err})),
         };
+        if release.download_url.is_empty() {
+            return Response::json(400, json!({"ok": false, "error": "the release has no installer download"}));
+        }
         {
             let mut job = self.progress.lock().unwrap_or_else(|err| err.into_inner());
             if job.phase == "downloading" || job.phase == "verifying" {
@@ -748,7 +765,7 @@ impl ControlCenter {
         }
         let progress = Arc::clone(&self.progress);
         let updates = self.layout.updates_root();
-        thread::spawn(move || install_from_github(progress, updates, api));
+        thread::spawn(move || install_from_github(progress, updates, release));
         Response::json(200, json!({"ok": true, "started": true}))
     }
 
@@ -1060,7 +1077,7 @@ impl ControlCenter {
     }
 }
 
-fn install_from_github(progress: Arc<Mutex<crate::updates::UpdateJob>>, updates: PathBuf, api: String) {
+fn install_from_github(progress: Arc<Mutex<crate::updates::UpdateJob>>, updates: PathBuf, release: crate::releases::SetupRelease) {
     let set = |phase: &str, message: &str, received: u64, total: u64| {
         if let Ok(mut job) = progress.lock() {
             job.phase = phase.to_string();
@@ -1071,16 +1088,6 @@ fn install_from_github(progress: Arc<Mutex<crate::updates::UpdateJob>>, updates:
     };
     let fetcher = match crate::fetch::CurlFetcher::detect() {
         Ok(fetcher) => fetcher,
-        Err(err) => {
-            set("error", &err, 0, 0);
-            return;
-        }
-    };
-    let release = match fetcher
-        .get_text(&api)
-        .and_then(|text| crate::releases::parse_setup_release(&text))
-    {
-        Ok(release) => release,
         Err(err) => {
             set("error", &err, 0, 0);
             return;
@@ -1419,7 +1426,7 @@ mod tests {
         assert!(html.contains("data:image/png;base64,"));
         assert!(html.contains("default-src 'none'"));
         assert!(html.contains("No Google services"));
-        assert!(text.contains("1.0.2"));
+        assert!(text.contains("1.0.3-rc1"));
         let welcome = center.handle(&request("GET", "/welcome", None, ""), true);
         let welcome_html = String::from_utf8(welcome.body).unwrap();
         assert!(welcome_html.contains("Pick your theme"));
@@ -1436,7 +1443,7 @@ mod tests {
         assert!(launcher_banner(47331).contains("DuckDuckGo"));
         assert!(!launcher_banner(47331).contains("Leave this window open"));
         assert!(launcher_banner(47331).contains("background"));
-        assert!(launcher_banner(47331).contains("1.0.2"));
+        assert!(launcher_banner(47331).contains("1.0.3-rc1"));
         assert!(host_is_loopback("127.0.0.1:47331"));
         assert!(!host_is_loopback("example.com"));
     }

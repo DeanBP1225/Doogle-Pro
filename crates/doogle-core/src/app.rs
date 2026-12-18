@@ -400,25 +400,41 @@ pub fn extension_dirs(layout: &Layout, settings: &Settings) -> Vec<String> {
     if webstore.join("manifest.json").is_file() {
         dirs.push(webstore.display().to_string());
     }
+    let mut imported_clear_feed = Vec::new();
     if let Ok(imported) = fs::read_dir(layout.extensions_root()) {
         for entry in imported.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
+            if name == "clear-feed" {
+                continue;
+            }
             if (name.contains('-') || name == "imported")
                 && entry.path().join("manifest.json").is_file()
                 && name != "privacy-shield"
                 && name != "chromium-web-store"
             {
+                if crate::clearfeed::dir_is_clear_feed(&entry.path()) {
+                    imported_clear_feed.push(entry.path());
+                }
                 dirs.push(entry.path().display().to_string());
             }
             if name == "imported" {
                 if let Ok(children) = fs::read_dir(entry.path()) {
                     for child in children.flatten() {
                         if child.path().join("manifest.json").is_file() {
+                            if crate::clearfeed::dir_is_clear_feed(&child.path()) {
+                                imported_clear_feed.push(child.path());
+                            }
                             dirs.push(child.path().display().to_string());
                         }
                     }
                 }
             }
+        }
+    }
+    if crate::clearfeed::should_load_bundled(settings.clear_feed, &imported_clear_feed) {
+        let bundled = layout.extensions_root().join("clear-feed");
+        if bundled.join("manifest.json").is_file() {
+            dirs.push(bundled.display().to_string());
         }
     }
     dirs
@@ -435,6 +451,9 @@ pub fn build_launch_plan(
     themes::install_builtin_themes(&layout.themes_root())?;
     themes::write_switcher(&layout.themes_root().join("switcher"), port)?;
     crate::shield::write_extension(&layout.extensions_root().join("privacy-shield"), port)?;
+    if settings.clear_feed {
+        let _ = crate::clearfeed::install(&layout.extensions_root().join("clear-feed"));
+    }
     let _ = fs::write(layout.root.join("doogle.ico"), crate::icon::build_ico());
     let chrome = engine::current_chrome(&layout.engine_root())
         .ok_or_else(|| "Ungoogled Chromium is not installed yet".to_string())?;

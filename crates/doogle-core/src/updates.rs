@@ -242,11 +242,22 @@ pub fn cache_github_release(
     repo: &str,
     fetcher: &dyn Fetcher,
 ) -> Result<(), String> {
-    let url = crate::releases::github_latest_api(repo)?;
-    let body = fetcher.get_text(&url)?;
-    let release = crate::releases::parse_setup_release(&body)?;
+    let release = load_setup_release(repo, env!("CARGO_PKG_VERSION"), fetcher)?;
     let view = github_release_view(env!("CARGO_PKG_VERSION"), &release);
     write_json(&layout.updates_root().join("github-latest.json"), &view)
+}
+
+pub fn load_setup_release(repo: &str, current: &str, fetcher: &dyn Fetcher) -> Result<crate::releases::SetupRelease, String> {
+    if let Ok(url) = crate::releases::github_releases_api(repo) {
+        if let Ok(body) = fetcher.get_text(&url) {
+            if let Ok(release) = crate::releases::select_best_setup_release(&body, current) {
+                return Ok(release);
+            }
+        }
+    }
+    let url = crate::releases::github_latest_api(repo)?;
+    let body = fetcher.get_text(&url)?;
+    crate::releases::parse_setup_release(&body)
 }
 
 pub fn github_release_view(current: &str, release: &crate::releases::SetupRelease) -> Value {

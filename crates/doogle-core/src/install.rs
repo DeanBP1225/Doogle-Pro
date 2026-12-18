@@ -59,7 +59,7 @@ pub fn windows_application_manifest() -> String {
   </application>
 </assembly>
 "#
-    .replace("__VERSION__", &format!("{VERSION}.0"))
+    .replace("__VERSION__", &crate::version::windows_file_version(VERSION))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,6 +150,7 @@ pub struct InstallRequest {
     pub password_bitwarden: bool,
     pub password_proton: bool,
     pub password_default: String,
+    pub clear_feed: bool,
 }
 
 pub fn apply_quick_settings(settings: &mut crate::settings::Settings, request: &InstallRequest) {
@@ -166,6 +167,7 @@ pub fn apply_quick_settings(settings: &mut crate::settings::Settings, request: &
     settings.password_bitwarden = request.password_bitwarden || request.password_default == "bitwarden";
     settings.password_proton = request.password_proton || request.password_default == "proton";
     settings.password_default = request.password_default.clone();
+    settings.clear_feed = request.clear_feed;
     if request.reset_wizard {
         crate::settings::rerun_wizard_keep_bookmarks(settings);
     }
@@ -188,6 +190,7 @@ pub struct InstallerFile {
     pub password_default: String,
     pub vaultwarden_url: String,
     pub github_repo: String,
+    pub clear_feed: bool,
 }
 
 impl InstallerFile {
@@ -208,6 +211,7 @@ impl InstallerFile {
             password_default: request.password_default.clone(),
             vaultwarden_url: request.vaultwarden_url.clone(),
             github_repo: request.github_repo.clone(),
+            clear_feed: request.clear_feed,
         }
     }
 
@@ -235,6 +239,7 @@ impl InstallerFile {
                     repo.to_string()
                 }
             },
+            clear_feed: settings.clear_feed,
         }
     }
 
@@ -256,12 +261,13 @@ impl InstallerFile {
             password_bitwarden: self.password_bitwarden,
             password_proton: self.password_proton,
             password_default: self.password_default,
+            clear_feed: self.clear_feed,
         }
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
         let text = format!(
-            "[installer]\ninstalled_version={}\ninstall_dir={}\ndesktop_shortcut={}\nstart_menu_shortcut={}\nregister_default_apps={}\nclose_open_browsers={}\n\n[preferences]\nsearch_engine={}\nsearxng_url={}\nsearxng_fallback={}\npassword_builtin={}\npassword_bitwarden={}\npassword_proton={}\npassword_default={}\nvaultwarden_url={}\ngithub_repo={}\n",
+            "[installer]\ninstalled_version={}\ninstall_dir={}\ndesktop_shortcut={}\nstart_menu_shortcut={}\nregister_default_apps={}\nclose_open_browsers={}\n\n[preferences]\nsearch_engine={}\nsearxng_url={}\nsearxng_fallback={}\npassword_builtin={}\npassword_bitwarden={}\npassword_proton={}\npassword_default={}\nvaultwarden_url={}\ngithub_repo={}\nclear_feed={}\n",
             self.installed_version,
             self.install_dir.display(),
             flag(self.desktop_shortcut),
@@ -276,7 +282,8 @@ impl InstallerFile {
             flag(self.password_proton),
             self.password_default,
             self.vaultwarden_url,
-            self.github_repo
+            self.github_repo,
+            flag(self.clear_feed)
         );
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
@@ -318,6 +325,7 @@ impl InstallerFile {
                     repo
                 }
             },
+            clear_feed: truth(values.get("clear_feed").map(String::as_str)),
         })
     }
 }
@@ -449,10 +457,40 @@ fn shortcut(lnk: PathBuf, layout: &InstallLayout) -> ShortcutSpec {
     ShortcutSpec {
         lnk,
         target: layout.exe.clone(),
-        icon: layout.icon.clone(),
+        // Icon index 0 of the new executable, so Explorer does not keep a
+        // stale icon from an older standalone doogle.ico.
+        icon: layout.exe.clone(),
         working_dir: layout.root.clone(),
         description: "Doogle Pro".into(),
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShortcutRefresh {
+    pub desktop: bool,
+    pub start_menu: bool,
+    pub icon_index: i32,
+    pub notify_assoc_changed: bool,
+    pub notify_update_item: bool,
+}
+
+/// Upgrades always rewrite both shortcuts so the Cavalier icon replaces the
+/// old `D`. A fresh install follows the checkboxes.
+pub fn shortcut_refresh_plan(upgrading: bool, desktop: bool, start_menu: bool) -> ShortcutRefresh {
+    ShortcutRefresh {
+        desktop: upgrading || desktop,
+        start_menu: upgrading || start_menu,
+        icon_index: 0,
+        notify_assoc_changed: true,
+        notify_update_item: true,
+    }
+}
+
+pub fn installed_icon_paths(root: &Path) -> Vec<PathBuf> {
+    vec![
+        root.join("doogle.ico"),
+        root.join("assets").join("doogle.ico"),
+    ]
 }
 
 pub fn uninstall_entry(layout: &InstallLayout) -> UninstallEntry {
@@ -493,13 +531,22 @@ mod tests {
         let desk = desktop_shortcut(desktop, &layout);
         assert!(start.lnk.ends_with("Doogle Pro.lnk"));
         assert_eq!(start.target, layout.exe);
-        assert_eq!(start.icon, layout.icon);
+        assert_eq!(start.icon, layout.exe);
+        assert_eq!(desk.icon, layout.exe);
+        let refresh = shortcut_refresh_plan(true, false, false);
+        assert!(refresh.desktop && refresh.start_menu);
+        assert_eq!(refresh.icon_index, 0);
+        assert!(refresh.notify_assoc_changed && refresh.notify_update_item);
+        assert!(!shortcut_refresh_plan(false, false, true).desktop);
+        assert!(shortcut_refresh_plan(false, false, true).start_menu);
+        let icons = installed_icon_paths(&layout.root);
+        assert!(icons.iter().any(|path| path.ends_with("doogle.ico")));
         assert_eq!(desk.target, layout.exe);
         let entry = uninstall_entry(&layout);
         assert_eq!(entry.key, UNINSTALL_KEY);
         assert!(entry.uninstall_string.contains("DoogleProSetup.exe"));
         assert!(entry.uninstall_string.contains("--uninstall"));
-        assert_eq!(entry.display_version, "1.0.2");
+        assert_eq!(entry.display_version, "1.0.3-rc1");
         assert_eq!(APP_USER_MODEL_ID, "DooglePro.Browser");
         assert_eq!(APP_USER_MODEL_FMTID, "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}");
         assert_eq!(PID_RELAUNCH_COMMAND, 2);
@@ -521,7 +568,8 @@ mod tests {
         assert!(manifest.contains("{4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38}"));
         assert!(manifest.contains("{35138b9a-5d96-4fbd-8e2d-a2440225f93a}"));
         assert!(manifest.contains("PerMonitorV2"));
-        assert!(manifest.contains("1.0.2.0"));
+        assert!(manifest.contains("1.0.3.0"));
+        assert!(!manifest.contains("1.0.3-rc1.0"));
         let command = parse_setup_command(&[
             "DoogleProSetup.exe".into(),
             "--silent".into(),
@@ -551,6 +599,7 @@ mod tests {
             password_bitwarden: true,
             password_proton: true,
             password_default: "proton".into(),
+            clear_feed: false,
         };
         apply_quick_settings(&mut settings, &request);
         assert!(!settings.onboarding_complete);
@@ -581,12 +630,13 @@ mod tests {
         assert_eq!(upgrade.github_repo, "dean-8gr2w/doogle-browser");
         std::fs::write(dir.join("DooglePro.exe"), b"MZ").unwrap();
         assert_eq!(remembered_version(&dir.join("missing"), &dir).as_deref(), Some("1.0.0"));
-        assert_eq!(upgrade_banner("1.0.1", "1.0.2"), "Upgrade: v1.0.1 → v1.0.2");
+        assert_eq!(upgrade_banner("1.0.2", "1.0.3-rc1"), "Upgrade: v1.0.2 → v1.0.3-rc1");
         let mut older = crate::settings::Settings::default();
         older.github_repo.clear();
         let seeded_blank = InstallerFile::from_settings(&older, Path::new(r"C:\DooglePro"));
         assert_eq!(seeded_blank.github_repo, crate::settings::DEFAULT_GITHUB_REPO);
-        assert_eq!(crate::VERSION, "1.0.2");
+        assert_eq!(crate::VERSION, "1.0.3-rc1");
+        assert!(!settings.clear_feed);
         assert_eq!(settings.password_default, "proton");
         assert!(settings.password_proton);
         assert!(!brave_is_installed(Path::new(r"C:\empty")));

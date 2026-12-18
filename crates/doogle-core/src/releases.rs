@@ -240,6 +240,77 @@ pub fn github_latest_api(repo: &str) -> Result<String, String> {
     ))
 }
 
+pub fn github_releases_api(repo: &str) -> Result<String, String> {
+    let latest = github_latest_api(repo)?;
+    Ok(format!(
+        "{}?per_page=20",
+        latest.trim_end_matches("/latest")
+    ))
+}
+
+/// Pick a setup asset from one release object or from a releases array.
+/// Pre-releases are included. A stable build prefers a newer stable release,
+/// then a newer pre-release when that is the only update. A pre-release build
+/// follows the highest SemVer, so `1.0.3` replaces `1.0.3-rc1`.
+pub fn select_best_setup_release(body: &str, current: &str) -> Result<SetupRelease, String> {
+    let value: Value = serde_json::from_str(body).map_err(|err| format!("release JSON is invalid: {err}"))?;
+    if value.is_object() {
+        return parse_setup_release(body);
+    }
+    let releases = value
+        .as_array()
+        .ok_or_else(|| "release feed is not a list".to_string())?;
+    let mut parsed = Vec::new();
+    for release in releases {
+        if release.get("draft").and_then(Value::as_bool).unwrap_or(false) {
+            continue;
+        }
+        let text = serde_json::to_string(release).unwrap_or_default();
+        if let Ok(setup) = parse_setup_release(&text) {
+            let flagged = release.get("prerelease").and_then(Value::as_bool).unwrap_or(false);
+            parsed.push((setup, flagged || crate::version::is_prerelease(&parsed_version_of(release))));
+        }
+    }
+    if parsed.is_empty() {
+        return Err("release feed has no Doogle Pro installer asset".into());
+    }
+    let newer: Vec<_> = parsed
+        .iter()
+        .filter(|(release, _)| crate::version::is_newer(&release.version, current))
+        .cloned()
+        .collect();
+    let current_pre = crate::version::is_prerelease(current);
+    let only_prereleases = !newer.is_empty() && newer.iter().all(|(_, pre)| *pre);
+    let pool = if newer.is_empty() { parsed } else { newer };
+    let chosen = if current_pre || only_prereleases {
+        pool.into_iter()
+            .max_by(|a, b| crate::version::cmp_versions(&a.0.version, &b.0.version))
+    } else {
+        let stable = pool
+            .iter()
+            .filter(|(_, pre)| !pre)
+            .max_by(|a, b| crate::version::cmp_versions(&a.0.version, &b.0.version))
+            .cloned();
+        stable.or_else(|| {
+            pool.into_iter()
+                .max_by(|a, b| crate::version::cmp_versions(&a.0.version, &b.0.version))
+        })
+    };
+    chosen
+        .map(|(release, _)| release)
+        .ok_or_else(|| "release feed was empty".into())
+}
+
+fn parsed_version_of(release: &Value) -> String {
+    release
+        .get("tag_name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .trim_start_matches('v')
+        .to_string()
+}
+
 pub fn parse_setup_release(body: &str) -> Result<SetupRelease, String> {
     let value: Value = serde_json::from_str(body).map_err(|err| format!("release JSON is invalid: {err}"))?;
     let tag = value
@@ -460,6 +531,16 @@ mod tests {
             .unwrap()
             .ends_with("/repos/dean-8gr2w/doogle-browser/releases/latest"));
         assert!(github_latest_api("not a repo").is_err());
+        let feed = r#"[
+          {"tag_name":"v1.0.2","prerelease":false,"assets":[{"name":"DooglePro-Installer-1.0.2-windows-x64.zip","size":2,"browser_download_url":"https://example.invalid/stable.zip"}]},
+          {"tag_name":"v1.0.3-rc1","prerelease":true,"assets":[{"name":"DooglePro-Installer-1.0.3-rc1-windows-x64.zip","size":3,"browser_download_url":"https://example.invalid/rc.zip"}]},
+          {"tag_name":"v1.0.3","prerelease":false,"assets":[{"name":"DooglePro-Installer-1.0.3-windows-x64.zip","size":4,"browser_download_url":"https://example.invalid/final.zip"}]}
+        ]"#;
+        assert_eq!(select_best_setup_release(feed, "1.0.2").unwrap().version, "1.0.3");
+        assert_eq!(select_best_setup_release(feed, "1.0.3-rc1").unwrap().version, "1.0.3");
+        let rc_only = r#"[{"tag_name":"v1.0.3-rc1","prerelease":true,"assets":[{"name":"DooglePro-Installer-1.0.3-rc1-windows-x64.zip","size":3,"browser_download_url":"https://example.invalid/rc.zip"}]}]"#;
+        assert_eq!(select_best_setup_release(rc_only, "1.0.2").unwrap().version, "1.0.3-rc1");
+        assert!(github_releases_api("DeanBP1225/Doogle-Pro").unwrap().contains("/releases?per_page=20"));
     }
 
     #[test]

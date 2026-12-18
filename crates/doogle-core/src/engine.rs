@@ -124,6 +124,16 @@ pub fn find_chrome(root: &Path) -> Option<PathBuf> {
     found.map(|(_, path)| path)
 }
 
+pub fn chromium_label(version: Option<&str>) -> String {
+    match version.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(version) => {
+            let core = version.split('-').next().unwrap_or(version);
+            format!("Chromium {core}")
+        }
+        None => "Chromium not installed yet".into(),
+    }
+}
+
 pub fn current_chrome(engine_root: &Path) -> Option<PathBuf> {
     find_chrome(&engine_root.join("current"))
 }

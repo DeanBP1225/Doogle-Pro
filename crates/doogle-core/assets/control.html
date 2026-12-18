@@ -31,7 +31,8 @@
     }
     header, main { width: min(1080px, calc(100% - 32px)); margin: 0 auto; }
     header { display: flex; gap: 16px; align-items: center; padding: 28px 0 12px; }
-    header img.logo { width: 56px; height: 56px; flex: none; }
+    header img.logo, .about-row img.logo { width: 56px; height: 56px; flex: none; }
+    .about-row { display: flex; gap: 14px; align-items: center; }
     h1 { font-size: 28px; margin: 0; letter-spacing: -0.03em; }
     h2 { font-size: 16px; margin: 0 0 10px; }
     .sub { color: var(--muted); margin: 2px 0 0; }
@@ -107,6 +108,25 @@
   </header>
   <main>
     <div>
+      <section id="about">
+        <h2>About Doogle Pro & Updates</h2>
+        <div class="about-row">
+          <img class="logo" src="__DOOGLE_ICON__" width="56" height="56" alt="Doogle Pro, a Blenheim Cavalier King Charles Spaniel">
+          <div>
+            <p id="about-app">Doogle Pro</p>
+            <p class="sub" id="about-engine">Chromium</p>
+          </div>
+        </div>
+        <div class="row">
+          <button class="primary" id="about-check" type="button">Check for Updates</button>
+          <button id="about-install" type="button">Download and install</button>
+          <a class="pill" href="https://github.com/DeanBP1225/Doogle-Pro/releases">GitHub Releases</a>
+        </div>
+        <p class="sub" id="about-update">Up to date, an available update, or an error shows here.</p>
+        <label class="check"><input id="clear-feed" type="checkbox"> Install Clear Feed (distraction-free feeds)</label>
+        <p class="sub">Off by default. If Clear Feed was already imported from another browser, Doogle keeps that copy and does not load a second one.</p>
+        <div class="row"><button id="save-clear-feed" type="button">Save Clear Feed</button></div>
+      </section>
       <section>
         <h2>Search</h2>
         <p class="sub">DuckDuckGo is ready on every PC. Brave Search, Startpage, and Mojeek are independent of Google and Microsoft. If configured, your self-hosted SearXNG instance is used while it answers, and search falls back automatically when it's offline.</p>
@@ -278,6 +298,9 @@
     }
     function fill(status) {
       document.getElementById("pill-app").textContent = "Doogle Pro " + status.app.version + " " + status.app.channel;
+      document.getElementById("about-app").textContent = "Doogle Pro " + status.app.version;
+      document.getElementById("about-engine").textContent = (status.engine && status.engine.label) || "Chromium not installed yet";
+      document.getElementById("clear-feed").checked = !!status.clear_feed;
       const engine = status.engine.current ? status.engine.current : "not installed";
       const pending = status.engine.pending ? " · staged " + status.engine.pending : "";
       document.getElementById("pill-engine").textContent = engine + pending;
@@ -404,6 +427,32 @@
       }).then(function () { say("Update settings saved.", "ok"); return refresh(); })
         .catch(function (err) { say(err.message, "error"); });
     });
+    function showUpdate(data) {
+      const detail = data.update_available
+        ? ("Update " + data.latest_version + " is available.")
+        : (data.github_error || data.summary || "Doogle Pro is up to date.");
+      document.getElementById("about-update").textContent = detail;
+      const older = document.getElementById("update-detail");
+      if (older) older.textContent = detail;
+      say(detail, data.update_available ? "ok" : (data.github_error ? "error" : ""));
+    }
+    document.getElementById("about-check").addEventListener("click", function () {
+      say("Checking GitHub…");
+      api("/api/updates/check", { method: "POST", body: "{}" })
+        .then(function (data) { showUpdate(data); return refresh(); })
+        .catch(function (err) {
+          document.getElementById("about-update").textContent = err.message;
+          say(err.message, "error");
+        });
+    });
+    document.getElementById("about-install").addEventListener("click", function () {
+      document.getElementById("install").click();
+    });
+    document.getElementById("save-clear-feed").addEventListener("click", function () {
+      save({ clear_feed: document.getElementById("clear-feed").checked })
+        .then(function () { say("Clear Feed setting saved. It applies the next time Doogle Pro starts.", "ok"); return refresh(); })
+        .catch(function (err) { say(err.message, "error"); });
+    });
     document.getElementById("check").addEventListener("click", function () {
       say("Checking GitHub…");
       api("/api/updates/check", { method: "POST", body: "{}" })
@@ -412,6 +461,7 @@
             ? ("Update " + data.latest_version + " is available.")
             : (data.github_error || data.summary || "No newer Doogle Pro release.");
           document.getElementById("update-detail").textContent = detail;
+          document.getElementById("about-update").textContent = detail;
           say(detail, data.update_available ? "ok" : "");
           return refresh();
         })
@@ -527,7 +577,12 @@
       renderList("keep-list", status.keep_signed_in || [], "/api/privacy/allowlist", "remove");
       renderList("pin-list", status.permanent_pins || [], "/api/pins", "remove");
     };
-    refresh().catch(function (err) { say(err.message, "error"); });
+    refresh().then(function () {
+      if (location.hash === "#about") {
+        document.getElementById("about").scrollIntoView();
+        document.getElementById("about-check").click();
+      }
+    }).catch(function (err) { say(err.message, "error"); });
     setInterval(function () {
       fetch("/api/theme/live", { headers: headers }).then(function (response) { return response.json(); }).then(function (data) {
         applyPalette(data);

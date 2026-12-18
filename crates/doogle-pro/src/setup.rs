@@ -93,6 +93,7 @@ pub(crate) fn default_request() -> doogle_core::install::InstallRequest {
         password_bitwarden: false,
         password_proton: false,
         password_default: "builtin".into(),
+        clear_feed: false,
     }
 }
 
@@ -165,7 +166,9 @@ pub(crate) fn perform_install(
         .map_err(|err| err.to_string())?;
     std::fs::write(&layout.logo, include_bytes!("../../../assets/doogle.svg"))
         .map_err(|err| err.to_string())?;
-    std::fs::write(&layout.icon, icon_bytes()).map_err(|err| err.to_string())?;
+    let icon = icon_bytes();
+    std::fs::write(&layout.icon, icon).map_err(|err| err.to_string())?;
+    std::fs::write(layout.root.join("doogle.ico"), icon).map_err(|err| err.to_string())?;
     std::fs::write(
         &layout.policies_script,
         include_bytes!("../../../scripts/install-policies.ps1"),
@@ -173,16 +176,29 @@ pub(crate) fn perform_install(
     .map_err(|err| err.to_string())?;
     progress(48, "Doogle Pro icon is embedded in the program");
     let mut notes = Vec::new();
-    if request.start_menu_shortcut {
-        progress(58, "Creating the Start Menu shortcut");
-        write_shortcut(&doogle_core::install::start_menu_shortcut(&roaming, &layout))?;
+    let profile = roaming.join("DooglePro");
+    let upgrading = profile.join("installer.ini").is_file() || profile.join("settings.json").is_file();
+    let refresh = doogle_core::install::shortcut_refresh_plan(
+        upgrading,
+        request.desktop_shortcut,
+        request.start_menu_shortcut,
+    );
+    let mut refreshed = Vec::new();
+    if refresh.start_menu {
+        progress(58, "Refreshing the Start Menu shortcut");
+        let spec = doogle_core::install::start_menu_shortcut(&roaming, &layout);
+        write_shortcut(&spec)?;
+        refreshed.push(spec.lnk);
         notes.push("Start Menu shortcut".to_string());
     }
-    if request.desktop_shortcut {
-        progress(66, "Creating the Desktop shortcut");
-        write_shortcut(&doogle_core::install::desktop_shortcut(&desktop, &layout))?;
+    if refresh.desktop {
+        progress(66, "Refreshing the Desktop shortcut");
+        let spec = doogle_core::install::desktop_shortcut(&desktop, &layout);
+        write_shortcut(&spec)?;
+        refreshed.push(spec.lnk);
         notes.push("Desktop shortcut".to_string());
     }
+    notify_shell_icons(&refreshed);
     if request.register_programs {
         progress(74, "Registering Default Apps and Add/Remove Programs");
         write_uninstall_key(&doogle_core::install::uninstall_entry(&layout))?;
@@ -362,6 +378,25 @@ fn write_shortcut(spec: &doogle_core::install::ShortcutSpec) -> Result<(), Strin
             .map_err(|err| err.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(windows)]
+fn notify_shell_icons(links: &[std::path::PathBuf]) {
+    use windows::Win32::UI::Shell::{
+        SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNE_UPDATEITEM, SHCNF_FLUSH, SHCNF_IDLIST, SHCNF_PATHW,
+    };
+    unsafe {
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+        for path in links {
+            let wide = to_wide(path);
+            SHChangeNotify(
+                SHCNE_UPDATEITEM,
+                SHCNF_PATHW | SHCNF_FLUSH,
+                Some(wide.as_ptr() as *const _),
+                None,
+            );
+        }
+    }
 }
 
 #[cfg(windows)]

@@ -36,12 +36,14 @@ jobs:
             if (-not $match) { throw "Cargo.toml has no version" }
             $tag = "v" + $match.Matches[0].Groups[1].Value
           }
-          if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+') {
-            throw "Release tag must look like v1.0.1 (got $tag)"
+          if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$') {
+            throw "Release tag must look like v1.0.1 or v1.0.3-rc1 (got $tag)"
           }
           $version = $tag.Substring(1)
+          $prerelease = if ($version -match '-') { "true" } else { "false" }
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
+          "prerelease=$prerelease" >> $env:GITHUB_OUTPUT
           Write-Output "Publishing $tag"
       - name: Test
         run: cargo test --workspace
@@ -87,6 +89,7 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: Doogle Pro ${{ steps.version.outputs.version }}
+          prerelease: ${{ steps.version.outputs.prerelease }}
           generate_release_notes: true
           body: |
             ## Which download should I pick?
@@ -96,6 +99,8 @@ jobs:
             | **Installer (Recommended)** | `DooglePro-Installer-${{ steps.version.outputs.version }}-windows-x64.zip` | Unzip and run `DoogleProSetup.exe`. Works for a fresh install and for Quick Upgrade. |
             | **Portable** | `DooglePro-Portable-${{ steps.version.outputs.version }}-windows-x64.zip` | Unzip anywhere and run `DooglePro.exe` inside the `DooglePro` folder. No installation. |
             | **Checksums** | `SHA256SUMS.txt` | Verify the zips before you open them. |
+
+            Doogle Pro is a free, open-source, unsigned Windows program, so Windows Defender SmartScreen may say "Windows protected your PC" the first time you open it. Choose **More info → Run anyway**, and you can verify the zips with `SHA256SUMS.txt`.
           files: |
             dist/DooglePro-Installer-*-windows-x64.zip
             dist/DooglePro-Portable-*-windows-x64.zip

@@ -16,6 +16,9 @@ impl Rect {
 }
 
 pub const CLIENT_WIDTH: i32 = 780;
+pub const CLIENT_HEIGHT: i32 = 860;
+pub const FOOTER_PAD: i32 = 20;
+pub const BUTTON_H: i32 = 36;
 
 /// Step titles painted in the header. `&` is a literal character.
 pub const STEP_LABELS: [&str; 4] = [
@@ -40,15 +43,25 @@ pub fn native_progress_shown(_step: i32) -> bool {
 }
 
 pub fn back_button() -> Rect {
-    Rect { x: 220, y: 790, w: 120, h: 36 }
+    Rect { x: 220, y: footer_button_y(CLIENT_HEIGHT, BUTTON_H, FOOTER_PAD), w: 120, h: BUTTON_H }
 }
 
 pub fn next_button() -> Rect {
-    Rect { x: 356, y: 790, w: 260, h: 36 }
+    Rect { x: 356, y: footer_button_y(CLIENT_HEIGHT, BUTTON_H, FOOTER_PAD), w: 260, h: BUTTON_H }
 }
 
 pub fn cancel_button() -> Rect {
-    Rect { x: 632, y: 790, w: 120, h: 36 }
+    Rect { x: 632, y: footer_button_y(CLIENT_HEIGHT, BUTTON_H, FOOTER_PAD), w: 120, h: BUTTON_H }
+}
+
+/// Top of the footer buttons inside a client rect, in the same pixels as `client_height`.
+pub fn footer_button_y(client_height: i32, button_height: i32, pad: i32) -> i32 {
+    (client_height - pad - button_height).max(0)
+}
+
+pub fn footer_fits(client_height: i32, button_height: i32, pad: i32) -> bool {
+    let y = footer_button_y(client_height, button_height, pad);
+    y >= 0 && y + button_height + pad <= client_height
 }
 
 pub fn header_icon_px() -> i32 {
@@ -84,5 +97,15 @@ mod tests {
         assert_eq!(back.y, next.y);
         assert_eq!(next.y, cancel.y);
         assert!(next.h >= 32);
+        assert!(FOOTER_PAD >= 16 && FOOTER_PAD <= 24);
+        for dpi in [96, 120, 144] {
+            let client = CLIENT_HEIGHT * dpi / 96;
+            let button = BUTTON_H * dpi / 96;
+            let pad = FOOTER_PAD * dpi / 96;
+            assert!(footer_fits(client, button, pad), "dpi {dpi}");
+            let short = 640 * dpi / 96;
+            assert!(footer_fits(short, button, pad), "clamped dpi {dpi}");
+            assert_eq!(footer_button_y(short, button, pad) + button + pad, short);
+        }
     }
 }

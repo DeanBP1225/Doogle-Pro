@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Clear Feed",
+  "version": "1.0.0",
+  "description": "Hides sponsored posts, Suggested for you posts, and the sponsored box in the Facebook feed. It collects no data and makes no network requests.",
+  "content_scripts": [
+    {
+      "matches": ["*://*.facebook.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

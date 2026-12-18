@@ -22,8 +22,8 @@ fn main() {
         let rc_path = out.join("doogle.rc");
         let manifest = out.join("doogle.manifest");
         std::fs::write(&manifest, doogle_core::install::windows_application_manifest()).unwrap();
-        let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "1.0.2".into());
-        let numeric = version_commas(&version);
+        let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "1.0.3-rc1".into());
+        let numeric = version_commas(&doogle_core::version::windows_file_version(&version));
         std::fs::write(
             &rc_path,
             format!(

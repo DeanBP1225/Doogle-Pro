@@ -193,7 +193,7 @@ pub fn welcome_url_is_unsolicited(url: &str) -> bool {
     if host.contains("tampermonkey.net") {
         return true;
     }
-    if host.contains("veepn.com") {
+    if host.contains("veepn.com") || host.contains("veepn.org") {
         return path.is_empty()
             || path == "/"
             || path.contains("thank")
@@ -217,30 +217,83 @@ pub fn welcome_url_is_unsolicited(url: &str) -> bool {
     .any(|needle| full_path.contains(needle))
 }
 
+pub fn welcome_title_is_unsolicited(title: &str) -> bool {
+    let title = title.trim().to_ascii_lowercase();
+    if title.is_empty() {
+        return false;
+    }
+    title.contains("thank you for installing veepn")
+        || title.contains("enhancer for youtube")
+        || title.contains("home | tampermonkey")
+        || (title.contains("tampermonkey") && (title.contains("install") || title.contains("changelog")))
+        || title.contains("browser guard")
+}
+
 fn host_and_path(url: &str) -> (&str, &str) {
     let rest = url.split("://").nth(1).unwrap_or(url);
     let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
     (host, path)
 }
 
-/// Close a startup welcome tab only when it appeared after the restored session,
-/// is not pinned, and is not one of the user's permanent pins.
+/// Close an unpinned startup welcome tab, including one restored from the last
+/// session or opened before Privacy Shield's service worker woke up.
+/// `has_opener` and `already_restored` are kept so older call sites compile;
+/// neither exempts a matching welcome tab.
 pub fn should_close_startup_welcome(
     url: &str,
-    has_opener: bool,
+    _has_opener: bool,
     within_window: bool,
     enabled: bool,
     pinned: bool,
-    already_restored: bool,
+    _already_restored: bool,
+    permanent_pin: bool,
+) -> bool {
+    should_close_startup_tab(url, "", within_window, enabled, pinned, permanent_pin)
+}
+
+pub fn should_close_startup_tab(
+    url: &str,
+    title: &str,
+    within_window: bool,
+    enabled: bool,
+    pinned: bool,
     permanent_pin: bool,
 ) -> bool {
     enabled
         && within_window
-        && !has_opener
         && !pinned
-        && !already_restored
         && !permanent_pin
-        && welcome_url_is_unsolicited(url)
+        && (welcome_url_is_unsolicited(url) || welcome_title_is_unsolicited(title))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartupTab {
+    pub id: u32,
+    pub url: String,
+    pub title: String,
+    pub pinned: bool,
+    pub permanent_pin: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WelcomeSweep {
+    pub close: Vec<u32>,
+    pub open_replacement: bool,
+}
+
+pub fn sweep_startup_welcome(tabs: &[StartupTab], enabled: bool, within_window: bool) -> WelcomeSweep {
+    let close: Vec<u32> = tabs
+        .iter()
+        .filter(|tab| {
+            should_close_startup_tab(&tab.url, &tab.title, within_window, enabled, tab.pinned, tab.permanent_pin)
+        })
+        .map(|tab| tab.id)
+        .collect();
+    let survivors = tabs.len().saturating_sub(close.len());
+    WelcomeSweep {
+        open_replacement: survivors == 0 && !close.is_empty(),
+        close,
+    }
 }
 
 pub fn permanent_pin_startup_urls(pins: &[String]) -> Vec<String> {
@@ -441,8 +494,16 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {{
 }});
 let suppressWelcome = true;
 const boot = Date.now();
-const restoredIds = new Set();
 let pinOrigins = new Set();
+function welcomeTitle(title) {{
+  const text = (title || "").toLowerCase();
+  if (!text) return false;
+  return text.indexOf("thank you for installing veepn") !== -1
+    || text.indexOf("enhancer for youtube") !== -1
+    || text.indexOf("home | tampermonkey") !== -1
+    || (text.indexOf("tampermonkey") !== -1 && (text.indexOf("install") !== -1 || text.indexOf("changelog") !== -1))
+    || text.indexOf("browser guard") !== -1;
+}}
 function unsolicited(url) {{
   const lower = (url || "").toLowerCase();
   if (!lower || lower.indexOf("127.0.0.1") !== -1 || lower.indexOf("localhost") !== -1) return false;
@@ -454,22 +515,43 @@ function unsolicited(url) {{
   if (host.indexOf("mrfdev.com") !== -1 && (lower.indexOf("enhancer-for-youtube") !== -1 || path.indexOf("how-to-use") !== -1)) return true;
   if (host.indexOf("malwarebytes.com") !== -1 && lower.indexOf("browser-guard") !== -1) return true;
   if (host.indexOf("tampermonkey.net") !== -1) return true;
-  if (host.indexOf("veepn.com") !== -1 && (path === "" || path.indexOf("thank") !== -1 || path.indexOf("install") !== -1 || path.indexOf("welcome") !== -1)) return true;
+  if ((host.indexOf("veepn.com") !== -1 || host.indexOf("veepn.org") !== -1) && (path === "" || path.indexOf("thank") !== -1 || path.indexOf("install") !== -1 || path.indexOf("welcome") !== -1)) return true;
   if (host.indexOf("bitwarden.com") !== -1 && lower.indexOf("welcome") !== -1) return true;
   return ["/thank-you","/thanks-for-installing","/welcome","/installed","/onboarding","/first-run","/how-to-use"].some((needle) => path.indexOf(needle.slice(1)) !== -1);
 }}
-function maybeCloseWelcome(tabId, url, opener, pinned) {{
-  if (!suppressWelcome || Date.now() - boot > 20000 || opener != null) return;
-  if (pinned || restoredIds.has(tabId) || pinOrigins.has(originOf(url))) return;
-  if (unsolicited(url)) chrome.tabs.remove(tabId).catch(() => {{}});
+function maybeCloseWelcome(tabId, url, title, pinned) {{
+  if (!suppressWelcome || Date.now() - boot > 21000) return;
+  if (pinned || pinOrigins.has(originOf(url))) return;
+  if (unsolicited(url) || welcomeTitle(title)) chrome.tabs.remove(tabId).catch(() => {{}});
 }}
-async function snapshotSession() {{
+async function sweepWelcome() {{
+  if (!suppressWelcome || Date.now() - boot > 21000) return;
   const tabs = await chrome.tabs.query({{}});
-  tabs.forEach((tab) => restoredIds.add(tab.id));
+  const victims = tabs.filter((tab) => {{
+    const url = tab.pendingUrl || tab.url || "";
+    if (tab.pinned || pinOrigins.has(originOf(url))) return false;
+    return unsolicited(url) || welcomeTitle(tab.title || "");
+  }});
+  if (!victims.length) return;
+  if (tabs.length - victims.length <= 0) {{
+    await chrome.tabs.create({{url: "http://127.0.0.1:" + port + "/"}});
+  }}
+  for (const tab of victims) chrome.tabs.remove(tab.id).catch(() => {{}});
+}}
+function scheduleSweeps() {{
+  [0, 500, 1500, 3000, 6000, 12000, 20000].forEach((ms) => setTimeout(sweepWelcome, ms));
+}}
+async function armWelcome() {{
   pinOrigins = new Set((await pins()).map(originOf).filter(Boolean));
+  try {{
+    const response = await fetch("http://127.0.0.1:" + port + "/api/privacy/welcome-guard");
+    const data = await response.json();
+    suppressWelcome = data.enabled !== false;
+  }} catch (err) {{}}
+  await sweepWelcome();
 }}
 chrome.tabs.onCreated.addListener((tab) => {{
-  maybeCloseWelcome(tab.id, tab.pendingUrl || tab.url || "", tab.openerTabId, !!tab.pinned);
+  maybeCloseWelcome(tab.id, tab.pendingUrl || tab.url || "", tab.title || "", !!tab.pinned);
 }});
 chrome.tabs.onUpdated.addListener((tabId, change, tab) => {{
   const host = siteOf(tab.url || change.url || "");
@@ -477,24 +559,13 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => {{
     clearTimeout(pending.get(host));
     pending.delete(host);
   }}
-  if (change.url) maybeCloseWelcome(tabId, change.url, tab.openerTabId, !!tab.pinned);
+  if (change.url || change.title) maybeCloseWelcome(tabId, change.url || tab.url || "", tab.title || "", !!tab.pinned);
 }});
-async function armWelcome() {{
-  await snapshotSession();
-  try {{
-    const response = await fetch("http://127.0.0.1:" + port + "/api/privacy/welcome-guard");
-    const data = await response.json();
-    suppressWelcome = data.enabled !== false;
-  }} catch (err) {{}}
-  const stored = await chrome.storage.local.get("startup_welcome_guard_armed");
-  if (!stored.startup_welcome_guard_armed) {{
-    await chrome.storage.local.set({{startup_welcome_guard_armed: true}});
-  }}
-}}
 chrome.runtime.onStartup.addListener(() => {{ restorePins(); armWelcome(); }});
 chrome.runtime.onInstalled.addListener(() => {{ restorePins(); armWelcome(); }});
 setTimeout(restorePins, 1200);
 armWelcome();
+scheduleSweeps();
 "#
         ),
     )
@@ -502,24 +573,55 @@ armWelcome();
     fs::write(
         dir.join("popup.html"),
         r#"<!DOCTYPE html><html><head><meta charset="utf-8"><style>
-body{font:13px/1.4 Segoe UI,sans-serif;background:#0b1220;color:#e7f6ff;margin:0;width:280px}
+body{font:13px/1.4 Segoe UI,sans-serif;background:#0b1220;color:#e7f6ff;margin:0;width:320px}
 main{padding:12px}button{width:100%;margin:6px 0;padding:8px;border:0;border-radius:8px;background:#22d3ee;color:#042026;font-weight:700}
 .ghost{background:#123;color:#e7f6ff;border:1px solid #1e3a4c}
-h1{font-size:14px;margin:0 0 8px}</style></head><body><main>
-<h1>Doogle Pro</h1>
+h1{font-size:14px;margin:0 0 8px}
+.about{border:1px solid #1e3a4c;border-radius:12px;padding:10px;margin-bottom:10px}
+.about p{margin:4px 0;color:#93a4b8}
+</style></head><body><main>
+<section class="about">
+<h1>About Doogle Pro & Updates</h1>
+<p id="about-app">Doogle Pro</p>
+<p id="about-engine">Chromium</p>
+<button id="about" type="button">Check for updates</button>
+</section>
 <button id="keep">Keep me signed in on this site</button>
 <button id="pin" class="ghost">Permanently pin this tab</button>
 <p id="status"></p>
 </main><script src="popup.js"></script></body></html>"#,
     )
     .map_err(|err| err.to_string())?;
+    let app_version = crate::VERSION;
     fs::write(
         dir.join("popup.js"),
         format!(
             r#"const port = {port};
+const appVersion = "{app_version}";
 async function post(path, body) {{
-  await fetch("http://127.0.0.1:" + port + path, {{method:"POST", headers:{{"Content-Type":"application/json"}}, body: JSON.stringify(body)}});
+  return fetch("http://127.0.0.1:" + port + path, {{method:"POST", headers:{{"Content-Type":"application/json"}}, body: JSON.stringify(body || {{}})}});
 }}
+async function loadAbout() {{
+  try {{
+    const status = await (await fetch("http://127.0.0.1:" + port + "/api/status")).json();
+    const engine = (status.engine && status.engine.label) || "Chromium";
+    document.getElementById("about-app").textContent = "Doogle Pro " + ((status.app && status.app.version) || appVersion);
+    document.getElementById("about-engine").textContent = engine;
+  }} catch (err) {{
+    document.getElementById("about-app").textContent = "Doogle Pro " + appVersion;
+  }}
+}}
+document.getElementById("about").onclick = async () => {{
+  document.getElementById("status").textContent = "Checking for updates…";
+  try {{
+    const data = await (await post("/api/updates/check", {{}})).json();
+    const summary = data.summary || (data.update_available ? "Update available." : "Doogle Pro is up to date.");
+    document.getElementById("status").textContent = summary;
+  }} catch (err) {{
+    document.getElementById("status").textContent = "Could not check for updates.";
+  }}
+  chrome.tabs.create({{url: "http://127.0.0.1:" + port + "/#about"}});
+}};
 document.getElementById("keep").onclick = async () => {{
   const [tab] = await chrome.tabs.query({{active: true, currentWindow: true}});
   const host = new URL(tab.url).hostname;
@@ -531,6 +633,7 @@ document.getElementById("pin").onclick = async () => {{
   await post("/api/pins", {{add: tab.url}});
   document.getElementById("status").textContent = "Pinned permanently";
 }};
+loadAbout();
 "#
         ),
     )
@@ -709,7 +812,7 @@ mod tests {
             false,
             false
         ));
-        assert!(!should_close_startup_welcome(
+        assert!(should_close_startup_welcome(
             "https://www.tampermonkey.net/",
             false,
             true,
@@ -718,6 +821,46 @@ mod tests {
             true,
             false
         ));
+        let dean = [
+            ("https://www.mrfdev.com/enhancer-for-youtube", "Enhancer for YouTube™"),
+            ("https://www.mrfdev.com/how-to-use/enhancer-for-youtube", "How to use Enhancer for YouTube™"),
+            ("https://veepn.com/thank-you-for-installing", "Thank you for installing VeePN"),
+            ("https://www.tampermonkey.net/", "Home | Tampermonkey"),
+            ("https://my.malwarebytes.com/public/browser-guard", "Browser Guard | Malwarebytes"),
+        ];
+        for (url, title) in dean {
+            assert!(welcome_url_is_unsolicited(url), "{url}");
+            assert!(should_close_startup_tab(url, title, true, true, false, false), "{title}");
+            assert!(!should_close_startup_tab(url, title, true, true, true, false), "pinned {title}");
+        }
+        assert!(welcome_url_is_unsolicited("https://veepn.org/thank-you-for-installing"));
+        assert!(welcome_title_is_unsolicited("Thank you for installing VeePN"));
+        let tabs = dean
+            .iter()
+            .enumerate()
+            .map(|(index, (url, title))| StartupTab {
+                id: index as u32 + 1,
+                url: (*url).into(),
+                title: (*title).into(),
+                pinned: false,
+                permanent_pin: false,
+            })
+            .collect::<Vec<_>>();
+        let sweep = sweep_startup_welcome(&tabs, true, true);
+        assert_eq!(sweep.close, vec![1, 2, 3, 4, 5]);
+        assert!(sweep.open_replacement);
+        let mut mixed = tabs.clone();
+        mixed.push(StartupTab {
+            id: 9,
+            url: "https://example.com/inbox".into(),
+            title: "Inbox".into(),
+            pinned: false,
+            permanent_pin: false,
+        });
+        let sweep = sweep_startup_welcome(&mixed, true, true);
+        assert_eq!(sweep.close, vec![1, 2, 3, 4, 5]);
+        assert!(!sweep.open_replacement);
+        assert!(sweep_startup_welcome(&tabs, true, false).close.is_empty());
         assert!(!should_close_startup_welcome(
             "https://www.mrfdev.com/enhancer-for-youtube",
             false,
@@ -728,7 +871,7 @@ mod tests {
             true
         ));
         assert!(!should_close_startup_welcome("http://127.0.0.1:47331/", false, true, true, false, false, false));
-        assert!(!should_close_startup_welcome(
+        assert!(should_close_startup_welcome(
             "chrome-extension://abc/welcome.html",
             true,
             true,
@@ -762,9 +905,14 @@ mod tests {
         assert!(newtab.contains("/search?q="));
         assert!(newtab.contains("data:image/png;base64,"));
         assert!(newtab.contains(crate::VERSION));
-        assert!(newtab.contains("1.0.2"));
         let background = fs::read_to_string(written.join("background.js")).unwrap();
         assert!(background.contains("pinned: true"));
         assert!(background.contains("8000"));
+        assert!(background.contains("sweepWelcome"));
+        assert!(background.contains("1500"));
+        assert!(background.contains("veepn.org"));
+        assert!(background.contains("browser-guard"));
+        let popup = fs::read_to_string(written.join("popup.html")).unwrap();
+        assert!(popup.contains("About Doogle Pro"));
     }
 }

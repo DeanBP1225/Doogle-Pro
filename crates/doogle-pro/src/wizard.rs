@@ -34,14 +34,14 @@ use windows::Win32::UI::Shell::{
     SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, DrawIconEx, GetClientRect, GetDlgCtrlID, GetDlgItem, GetSystemMetrics,
+    AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, DrawIconEx, GetClientRect, GetDlgCtrlID, GetDlgItem, GetSystemMetrics,
     GetMessageW, GetWindowTextLengthW, GetWindowTextW, LoadImageW, PostMessageW, PostQuitMessage,
     RegisterClassExW, SendMessageW, SetWindowTextW, ShowWindow, TranslateMessage, BS_AUTOCHECKBOX,
     CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBS_DROPDOWNLIST, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT,
-    DI_NORMAL, HICON, HMENU, ICON_BIG, ICON_SMALL, IMAGE_ICON, LB_ADDSTRING, LB_RESETCONTENT, LR_SHARED, MSG, SM_CXICON, SM_CXSMICON, SW_HIDE, SW_SHOW, WINDOW_EX_STYLE,
+    DI_NORMAL, HICON, HMENU, ICON_BIG, ICON_SMALL, IMAGE_ICON, LB_ADDSTRING, LB_RESETCONTENT, LR_SHARED, MSG, SM_CXICON, SM_CXSMICON, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, WINDOW_EX_STYLE,
     WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORBTN, WM_CTLCOLOREDIT,
     WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM, WM_ERASEBKGND, WM_PAINT,
-    WM_SETFONT, WM_SETICON, WNDCLASSEXW, WS_BORDER, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPED, WS_SYSMENU,
+    SetWindowPos, WM_SETFONT, WM_SETICON, WM_SIZE, WNDCLASSEXW, WS_BORDER, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPED, WS_SYSMENU,
     WS_TABSTOP, WS_VISIBLE, WS_VSCROLL, BS_OWNERDRAW,
 };
 
@@ -68,6 +68,7 @@ const ID_OPERAGX: i32 = 1144;
 const ID_FIREFOX: i32 = 1145;
 const ID_LIBREWOLF: i32 = 1146;
 const ID_CLOSE: i32 = 1115;
+const ID_CLEARFEED: i32 = 1116;
 const ID_RESET: i32 = 1114;
 const ID_SEARCH: i32 = 1120;
 const ID_SEARX: i32 = 1121;
@@ -101,7 +102,7 @@ const BROWSER_CHOICES: &[(i32, &str, &str)] = &[
 ];
 const STEP1: &[i32] = &[
     1404, ID_PATH, ID_BROWSE, ID_DESKTOP, ID_START, ID_APPS, ID_BRAVE, ID_CHROME, ID_EDGE, ID_VIVALDI,
-    ID_OPERA, ID_OPERAGX, ID_FIREFOX, ID_LIBREWOLF, ID_CLOSE, ID_RESET, 1401, ID_SEARCH, 1405,
+    ID_OPERA, ID_OPERAGX, ID_FIREFOX, ID_LIBREWOLF, ID_CLOSE, ID_RESET, ID_CLEARFEED, 1401, ID_SEARCH, 1405,
     ID_SEARX, ID_FALLBACK, 1402, ID_BUILTIN, ID_BITWARDEN, ID_PROTON, 1403, ID_DEFAULT, 1406, 1407, ID_VAULT,
 ];
 const STEP2: &[i32] = &[ID_STATUS, ID_LOG];
@@ -157,15 +158,25 @@ pub fn run(upgrade: bool) -> i32 {
         }
         let title: Vec<u16> = "Doogle Pro Setup\0".encode_utf16().collect();
         let dpi = GetDpiForSystem().max(96);
+        let style = WS_OVERLAPPED | WS_SYSMENU | WS_CLIPCHILDREN | WINDOW_STYLE(0x00C00000);
+        let mut frame = RECT {
+            left: 0,
+            top: 0,
+            right: px(dpi, crate::wizard_ui::CLIENT_WIDTH),
+            bottom: px(dpi, crate::wizard_ui::CLIENT_HEIGHT),
+        };
+        let _ = AdjustWindowRectEx(&mut frame, style, false, WINDOW_EX_STYLE::default());
+        let width = frame.right - frame.left;
+        let height = (frame.bottom - frame.top).min(GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CYSCREEN) - 48);
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             PCWSTR(class_name.as_ptr()),
             PCWSTR(title.as_ptr()),
-            WS_OVERLAPPED | WS_SYSMENU | WS_CLIPCHILDREN | WINDOW_STYLE(0x00C00000),
+            style,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            px(dpi, 780),
-            px(dpi, 860).min(GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CYSCREEN) - 48),
+            width,
+            height,
             None,
             None,
             Some(instance),
@@ -197,6 +208,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
     match msg {
         WM_CREATE => {
             build(hwnd);
+            place_footer(hwnd);
+            LRESULT(0)
+        }
+        WM_SIZE => {
+            place_footer(hwnd);
             LRESULT(0)
         }
         WM_PAINT => {
@@ -385,28 +401,40 @@ unsafe fn build(hwnd: HWND) {
         22,
         false,
     );
-    label(hwnd, instance, dpi, 1401, "Search engine", 28, 452, 200, 20);
-    combo(hwnd, instance, dpi, ID_SEARCH, 28, 472, 320, 180);
+    check(
+        hwnd,
+        instance,
+        dpi,
+        ID_CLEARFEED,
+        "Install Clear Feed (distraction-free feeds)",
+        28,
+        450,
+        660,
+        24,
+        request.clear_feed,
+    );
+    label(hwnd, instance, dpi, 1401, "Search engine", 28, 484, 200, 20);
+    combo(hwnd, instance, dpi, ID_SEARCH, 28, 504, 320, 180);
     add_combo(hwnd, ID_SEARCH, "DuckDuckGo (Default)");
     add_combo(hwnd, ID_SEARCH, "Brave Search");
     add_combo(hwnd, ID_SEARCH, "Your own SearXNG");
     add_combo(hwnd, ID_SEARCH, "Startpage");
     add_combo(hwnd, ID_SEARCH, "Mojeek");
     select_combo(hwnd, ID_SEARCH, search_index(&request.search_engine));
-    label(hwnd, instance, dpi, 1405, "Your SearXNG address", 360, 452, 220, 20);
-    edit(hwnd, instance, dpi, ID_SEARX, &request.searxng_url, 360, 472, 360, 26);
-    combo(hwnd, instance, dpi, ID_FALLBACK, 360, 504, 220, 80);
+    label(hwnd, instance, dpi, 1405, "Your SearXNG address", 360, 484, 220, 20);
+    edit(hwnd, instance, dpi, ID_SEARX, &request.searxng_url, 360, 504, 360, 26);
+    combo(hwnd, instance, dpi, ID_FALLBACK, 360, 536, 220, 80);
     add_combo(hwnd, ID_FALLBACK, "Fallback: DuckDuckGo");
     add_combo(hwnd, ID_FALLBACK, "Fallback: Brave Search");
     select_combo(hwnd, ID_FALLBACK, if request.searxng_fallback == "brave" { 1 } else { 0 });
-    label(hwnd, instance, dpi, 1402, "Password managers", 28, 540, 240, 20);
-    check(hwnd, instance, dpi, ID_BUILTIN, "Doogle Built-in (Windows PIN)", 28, 562, 280, 22, request.password_builtin);
-    check(hwnd, instance, dpi, ID_BITWARDEN, "Bitwarden / Vaultwarden", 320, 562, 260, 22, request.password_bitwarden);
-    check(hwnd, instance, dpi, ID_PROTON, "Proton Pass", 28, 584, 240, 22, request.password_proton);
-    label(hwnd, instance, dpi, 1407, "Vaultwarden URL", 28, 612, 200, 18);
-    edit(hwnd, instance, dpi, ID_VAULT, &request.vaultwarden_url, 180, 608, 320, 26);
-    label(hwnd, instance, dpi, 1403, "Default password manager", 28, 644, 220, 20);
-    combo(hwnd, instance, dpi, ID_DEFAULT, 260, 640, 280, 120);
+    label(hwnd, instance, dpi, 1402, "Password managers", 28, 572, 240, 20);
+    check(hwnd, instance, dpi, ID_BUILTIN, "Doogle Built-in (Windows PIN)", 28, 594, 280, 22, request.password_builtin);
+    check(hwnd, instance, dpi, ID_BITWARDEN, "Bitwarden / Vaultwarden", 320, 594, 260, 22, request.password_bitwarden);
+    check(hwnd, instance, dpi, ID_PROTON, "Proton Pass", 28, 616, 240, 22, request.password_proton);
+    label(hwnd, instance, dpi, 1407, "Vaultwarden URL", 28, 644, 200, 18);
+    edit(hwnd, instance, dpi, ID_VAULT, &request.vaultwarden_url, 180, 640, 320, 26);
+    label(hwnd, instance, dpi, 1403, "Default password manager", 28, 676, 220, 20);
+    combo(hwnd, instance, dpi, ID_DEFAULT, 260, 672, 280, 120);
     add_combo(hwnd, ID_DEFAULT, "Doogle Built-in");
     add_combo(hwnd, ID_DEFAULT, "Bitwarden / Vaultwarden");
     add_combo(hwnd, ID_DEFAULT, "Proton Pass");
@@ -793,7 +821,34 @@ unsafe fn read_request(hwnd: HWND) -> doogle_core::install::InstallRequest {
         2 => "proton".into(),
         _ => "builtin".into(),
     };
+    request.clear_feed = checked(hwnd, ID_CLEARFEED);
     request
+}
+
+unsafe fn place_footer(hwnd: HWND) {
+    let mut client = RECT::default();
+    let _ = GetClientRect(hwnd, &mut client);
+    let dpi = GetDpiForWindow(hwnd).max(96);
+    let pad = px(dpi, crate::wizard_ui::FOOTER_PAD);
+    let height = px(dpi, crate::wizard_ui::BUTTON_H);
+    let y = crate::wizard_ui::footer_button_y(client.bottom, height, pad);
+    for (id, rect) in [
+        (ID_BACK, crate::wizard_ui::back_button()),
+        (ID_NEXT, crate::wizard_ui::next_button()),
+        (ID_CANCEL, crate::wizard_ui::cancel_button()),
+    ] {
+        if let Ok(child) = GetDlgItem(Some(hwnd), id) {
+            let _ = SetWindowPos(
+                child,
+                None,
+                px(dpi, rect.x),
+                y,
+                px(dpi, rect.w),
+                height,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
 }
 
 unsafe fn refresh_progress(hwnd: HWND) {
@@ -1011,7 +1066,7 @@ unsafe fn apply_font(hwnd: HWND) {
     let ids = [
         ID_TITLE, ID_TAG, ID_BADGE, 1400, 1404, ID_PATH, ID_BROWSE, ID_DESKTOP, ID_START, ID_APPS,
         ID_BRAVE, ID_CHROME, ID_EDGE, ID_VIVALDI, ID_OPERA, ID_OPERAGX, ID_FIREFOX, ID_LIBREWOLF,
-        ID_CLOSE, ID_RESET, 1401, ID_SEARCH, 1405, ID_SEARX, ID_FALLBACK, 1402, ID_BUILTIN, ID_BITWARDEN,
+        ID_CLOSE, ID_RESET, ID_CLEARFEED, 1401, ID_SEARCH, 1405, ID_SEARX, ID_FALLBACK, 1402, ID_BUILTIN, ID_BITWARDEN,
         ID_PROTON, 1406, 1407, ID_VAULT, 1403, ID_DEFAULT, ID_STATUS, ID_LOG, ID_SUMMARY, ID_LAUNCH,
         ID_QUICK, ID_BACK, ID_NEXT, ID_CANCEL,
     ];

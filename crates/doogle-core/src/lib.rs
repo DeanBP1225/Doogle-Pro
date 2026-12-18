@@ -12,6 +12,7 @@ pub mod blocking;
 pub mod bookmarks;
 pub mod brave;
 pub mod checksum;
+pub mod clearfeed;
 pub mod cli;
 pub mod control;
 pub mod diagnostics;
