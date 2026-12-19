@@ -241,6 +241,8 @@ pub(crate) fn perform_install(
         );
         notes.extend(report.lines);
     }
+    progress(90, "Turning on the Home button");
+    doogle_core::privacy::ensure_show_home_button()?;
     progress(94, "Saving preferences");
     let settings_path = data.join("settings.json");
     let mut settings = doogle_core::settings::Settings::load(&settings_path).unwrap_or_default();

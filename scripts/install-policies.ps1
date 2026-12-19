@@ -1,5 +1,5 @@
 # Copy Doogle Pro's flat Chromium policy file into HKCU for the current user.
-# Preferences already apply the same defaults. This adds the enterprise policy layer.
+# ShowHomeButton is always set, and other values already in the key are kept.
 # No administrator account is required.
 
 $ErrorActionPreference = "Stop"
@@ -15,6 +15,7 @@ if (-not $jsonPath) {
 $policy = Get-Content -Raw -Path $jsonPath | ConvertFrom-Json
 $key = "HKCU:\Software\Policies\Chromium"
 New-Item -Path $key -Force | Out-Null
+New-ItemProperty -Path $key -Name "ShowHomeButton" -Value 1 -PropertyType DWord -Force | Out-Null
 foreach ($prop in $policy.PSObject.Properties) {
     $name = $prop.Name
     $value = $prop.Value

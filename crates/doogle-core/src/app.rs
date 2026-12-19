@@ -618,10 +618,21 @@ mod tests {
         assert!(prefs.contains("enable_do_not_track"));
         assert!(prefs.contains("https_only_mode_enabled"));
         assert!(prefs.contains("show_on_all_tabs"));
-        assert!(prefs.contains("http://127.0.0.1:47331/search?q={searchTerms}"));
+        assert!(!prefs.contains("default_search_provider_data"));
+        assert!(!prefs.contains("\"homepage\""));
+        let manifest = fs::read_to_string(
+            layout
+                .extensions_root()
+                .join("privacy-shield")
+                .join("manifest.json"),
+        )
+        .unwrap();
+        assert!(manifest.contains("http://127.0.0.1:47331/search?q={searchTerms}"));
+        assert!(manifest.contains("http://127.0.0.1:47331/favicon.ico"));
         assert!(layout.policy_path().is_file());
         let policy = fs::read_to_string(layout.policy_path()).unwrap();
         assert!(policy.contains("force_balanced_enabled"));
+        assert!(policy.contains("\"ShowHomeButton\": true"));
         assert!(!policy.to_ascii_lowercase().contains("google.com"));
         assert!(startup_urls(&layout, &[], true, true, 2, 9)
             .iter()
