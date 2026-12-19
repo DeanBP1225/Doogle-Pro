@@ -24,7 +24,7 @@ Copy-Item (Join-Path $root "assets\icons") (Join-Path $stage "assets\icons") -Re
 Copy-Item (Join-Path $root "scripts\install-policies.ps1") (Join-Path $stage "scripts\install-policies.ps1")
 New-Item -ItemType File -Path (Join-Path $stage "portable") | Out-Null
 
-$zip = Join-Path $root "dist\DooglePro-Portable-1.0.4-windows-x64.zip"
+$zip = Join-Path $root "dist\DooglePro-Portable-1.0.5-windows-x64.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }
 Compress-Archive -Path $stage -DestinationPath $zip
 Get-FileHash $zip -Algorithm SHA256 | Format-List

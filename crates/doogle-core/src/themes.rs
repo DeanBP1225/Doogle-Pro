@@ -294,6 +294,14 @@ mod tests {
         let script = fs::read_to_string(switcher.join("background.js")).unwrap();
         assert!(script.contains("setEnabled"));
         assert!(script.contains("47331"));
+        assert!(!switcher.join("popup.html").exists());
+        for entry in fs::read_dir(&switcher).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            assert!(
+                !name.ends_with(".html"),
+                "theme switcher should not ship an HTML page, found {name}"
+            );
+        }
         assert!(toolbar_theme_explanation().contains("immediately"));
         assert!(toolbar_theme_explanation().contains("next time"));
     }
