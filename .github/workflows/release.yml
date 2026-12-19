@@ -37,7 +37,7 @@ jobs:
             $tag = "v" + $match.Matches[0].Groups[1].Value
           }
           if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$') {
-            throw "Release tag must look like v1.0.1 or v1.0.3-rc1 (got $tag)"
+            throw "Release tag must look like v1.0.1 or v1.0.4-rc1 (got $tag)"
           }
           $version = $tag.Substring(1)
           $prerelease = if ($version -match '-') { "true" } else { "false" }
@@ -103,13 +103,11 @@ jobs:
 
             Doogle Pro is a free, open-source, unsigned Windows program, so Windows Defender SmartScreen may say "Windows protected your PC" the first time you open it. Choose **More info → Run anyway**, and you can verify the zips with `SHA256SUMS.txt`.
 
-            ## What's new in 1.0.3
+            ## What's new in 1.0.4
 
-            - The Cavalier King Charles Spaniel icon is on the installer, the Desktop and Start Menu shortcuts, and the Windows 11 taskbar and window.
-            - The installer Welcome screen keeps its buttons inside the window at 100%, 125%, and 150% display scaling.
-            - Extension welcome tabs from Enhancer for YouTube, VeePN, Tampermonkey, and Malwarebytes Browser Guard close on startup.
-            - Control Center and the toolbar popup have About and Check for Updates.
-            - Clear Feed, a distraction-free Facebook feed, is optional and off until you turn it on.
+            - Typing in the address bar searches with Doogle Search. Ungoogled Chromium no longer falls back to "No Search" on a normal Windows 11 PC.
+            - The toolbar Home button opens Doogle Pro's New Tab page.
+            - Doogle Pro no longer writes Chromium preference keys that Chromium treats as tampering.
           files: |
             dist/DooglePro-Installer-*-windows-x64.zip
             dist/DooglePro-Portable-*-windows-x64.zip

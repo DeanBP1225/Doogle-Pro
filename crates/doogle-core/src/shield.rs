@@ -338,6 +338,16 @@ pub fn write_extension(dir: &Path, port: u16) -> Result<PathBuf, String> {
             "background": {"service_worker": worker.as_str()},
             "action": {"default_popup": "popup.html", "default_title": "Doogle Pro Privacy Shield"},
             "chrome_url_overrides": {"newtab": "newtab.html"},
+            "chrome_settings_overrides": {
+                "search_provider": {
+                    "name": "Doogle Search",
+                    "keyword": "doogle",
+                    "search_url": crate::search::local_search_template(port),
+                    "favicon_url": format!("http://127.0.0.1:{port}/favicon.ico"),
+                    "encoding": "UTF-8",
+                    "is_default": true
+                }
+            },
             "content_scripts": [{
                 "matches": ["http://*/*", "https://*/*"],
                 "js": ["content.js"],
@@ -952,6 +962,16 @@ mod tests {
         assert!(background.contains("chrome.alarms"));
         assert!(background.contains("catch (err)"));
         let manifest_value: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+        let search = &manifest_value["chrome_settings_overrides"]["search_provider"];
+        assert_eq!(search["name"], "Doogle Search");
+        assert_eq!(search["keyword"], "doogle");
+        assert_eq!(
+            search["search_url"],
+            "http://127.0.0.1:47331/search?q={searchTerms}"
+        );
+        assert_eq!(search["favicon_url"], "http://127.0.0.1:47331/favicon.ico");
+        assert_eq!(search["encoding"], "UTF-8");
+        assert_eq!(search["is_default"], true);
         let numeric = manifest_value["version"].as_str().unwrap();
         assert_eq!(numeric, crate::version::chromium_extension_version(crate::VERSION));
         assert_eq!(manifest_value["version_name"].as_str(), Some(crate::VERSION));

@@ -210,6 +210,14 @@ impl ControlCenter {
             let location = self.search_location(&query);
             return Response::redirect(&location);
         }
+        if request.path == "/favicon.ico" && request.method == "GET" {
+            return Response {
+                status: 200,
+                content_type: "image/x-icon",
+                body: crate::icon::build_ico(),
+                extra: Vec::new(),
+            };
+        }
         if request.path == "/" && request.method == "GET" {
             return Response::html(render_page(PAGE, &self.token));
         }
@@ -1345,6 +1353,11 @@ mod tests {
             .extra
             .iter()
             .any(|(_, value)| value.starts_with("https://duckduckgo.com/?q=rust%20lang")));
+        let favicon = center.handle(&request("GET", "/favicon.ico", None, ""), true);
+        assert_eq!(favicon.status, 200);
+        assert_eq!(favicon.content_type, "image/x-icon");
+        assert_eq!(favicon.body, crate::icon::build_ico());
+        assert!(crate::icon::ico_sizes(&favicon.body).unwrap().contains(&16));
 
         center.settings.searxng_url = "https://search.example".into();
         center.fetcher = Box::new(ScriptedFetcher {
@@ -1426,7 +1439,7 @@ mod tests {
         assert!(html.contains("data:image/png;base64,"));
         assert!(html.contains("default-src 'none'"));
         assert!(html.contains("No Google services"));
-        assert!(text.contains("1.0.3"));
+        assert!(text.contains("1.0.4"));
         let welcome = center.handle(&request("GET", "/welcome", None, ""), true);
         let welcome_html = String::from_utf8(welcome.body).unwrap();
         assert!(welcome_html.contains("Pick your theme"));
@@ -1443,7 +1456,7 @@ mod tests {
         assert!(launcher_banner(47331).contains("DuckDuckGo"));
         assert!(!launcher_banner(47331).contains("Leave this window open"));
         assert!(launcher_banner(47331).contains("background"));
-        assert!(launcher_banner(47331).contains("1.0.3"));
+        assert!(launcher_banner(47331).contains("1.0.4"));
         assert!(host_is_loopback("127.0.0.1:47331"));
         assert!(!host_is_loopback("example.com"));
     }

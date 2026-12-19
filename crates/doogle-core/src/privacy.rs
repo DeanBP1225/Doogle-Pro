@@ -1,9 +1,12 @@
 //! Hardened Ungoogled Chromium flags, preferences, and enterprise policies.
 //!
 //! Policies are also written as JSON for `scripts/install-policies.ps1`, which
-//! copies the flat values into HKCU\Software\Policies\Chromium. Preferences are
-//! what the portable profile actually enforces when registry policy is absent.
-//! No Google host, Microsoft host, or WebView2 switch is included.
+//! copies the flat values into HKCU\Software\Policies\Chromium. Address-bar
+//! search comes from the Privacy Shield `chrome_settings_overrides` block,
+//! because Chromium treats an external write of `default_search_provider_data`
+//! as tampering and workgroup PCs ignore `DefaultSearchProvider*` policies.
+//! `ShowHomeButton` is written as its own HKCU DWORD so unrelated policy values
+//! stay in place. No Google host, Microsoft host, or WebView2 switch is included.
 
 use std::path::Path;
 
@@ -135,6 +138,7 @@ pub fn managed_policy(input: &LaunchInput<'_>) -> Value {
         "BookmarkBarEnabled": input.show_bookmark_bar,
         "HardwareAccelerationModeEnabled": input.hardware_acceleration,
         "DeveloperToolsAvailability": 1,
+        "ShowHomeButton": true,
         "DefaultSearchProviderEnabled": true,
         "DefaultSearchProviderName": "Doogle Search",
         "DefaultSearchProviderKeyword": "doogle",
@@ -159,7 +163,6 @@ pub fn managed_policy(input: &LaunchInput<'_>) -> Value {
 }
 
 pub fn preference_overlay(input: &LaunchInput<'_>) -> Value {
-    let startup = if input.restore_on_startup { 1 } else { 5 };
     let builtin_passwords = !password_manager_clash(input.password_default);
     let exceptions: Vec<String> = input
         .keep_awake
@@ -204,22 +207,62 @@ pub fn preference_overlay(input: &LaunchInput<'_>) -> Value {
             "default_directory": input.download_dir.display().to_string(),
             "directory_upgrade": true,
             "prompt_for_download": input.ask_where_to_save
-        },
-        "session": {"restore_on_startup": startup},
-        "homepage": format!("http://127.0.0.1:{}/", input.search_port),
-        "homepage_is_newtabpage": false,
-        "default_search_provider_data": {
-            "template_url_data": {
-                "short_name": "Doogle Search",
-                "keyword": "doogle",
-                "url": local_search_template(input.search_port),
-                "suggestions_url": "",
-                "favicon_url": "",
-                "safe_for_autoreplace": false,
-                "is_active": 1
-            }
         }
     })
+}
+
+/// Chromium hashes these keys and resets them when another program writes them.
+pub fn strip_tracked_preferences(prefs: &mut Value) {
+    let Some(object) = prefs.as_object_mut() else {
+        return;
+    };
+    object.remove("default_search_provider_data");
+    object.remove("homepage");
+    object.remove("homepage_is_newtabpage");
+    if let Some(session) = object.get_mut("session").and_then(Value::as_object_mut) {
+        session.remove("restore_on_startup");
+        if session.is_empty() {
+            object.remove("session");
+        }
+    }
+}
+
+pub fn show_home_button_reg_args() -> [&'static str; 9] {
+    [
+        "add",
+        r"HKCU\Software\Policies\Chromium",
+        "/v",
+        "ShowHomeButton",
+        "/t",
+        "REG_DWORD",
+        "/d",
+        "1",
+        "/f",
+    ]
+}
+
+/// Sets only `ShowHomeButton`. Other values already under the Chromium policy
+/// key are left unchanged. No administrator account is required.
+pub fn ensure_show_home_button() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let mut command = std::process::Command::new("reg");
+        command.args(show_home_button_reg_args());
+        crate::process::hide_console_window(&mut command);
+        let output = command.output().map_err(|err| err.to_string())?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "could not enable the Home button: {}",
+                String::from_utf8_lossy(&output.stderr)
+            ))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(())
+    }
 }
 
 pub fn local_state_overlay(hardware_acceleration: bool) -> Value {
@@ -238,12 +281,18 @@ pub fn apply_profile_files(
         std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
     }
     std::fs::create_dir_all(profile_dir).map_err(|err| err.to_string())?;
-    merge_json_file(&profile_dir.join("Preferences"), &preference_overlay(input))?;
+    let prefs_path = profile_dir.join("Preferences");
+    merge_json_file(&prefs_path, &preference_overlay(input))?;
+    let mut prefs = crate::util::read_json_or_empty(&prefs_path)?;
+    strip_tracked_preferences(&mut prefs);
+    crate::util::write_json(&prefs_path, &prefs)?;
     merge_json_file(
         local_state,
         &local_state_overlay(input.hardware_acceleration),
     )?;
-    crate::util::write_json(policy_path, &managed_policy(input))
+    crate::util::write_json(policy_path, &managed_policy(input))?;
+    let _ = ensure_show_home_button();
+    Ok(())
 }
 
 pub fn policy_values_are_flat(policy: &Value) -> bool {
@@ -316,6 +365,7 @@ mod tests {
         assert_eq!(policy["DeveloperToolsAvailability"], 1);
         assert_eq!(policy["HardwareAccelerationModeEnabled"], true);
         assert_eq!(policy["BookmarkBarEnabled"], true);
+        assert_eq!(policy["ShowHomeButton"], true);
         assert_eq!(policy["SafeBrowsingEnabled"], false);
         assert_eq!(policy["SearchSuggestEnabled"], false);
         assert!(policy["DefaultSearchProviderSearchURL"]
@@ -329,6 +379,24 @@ mod tests {
         assert_eq!(prefs["extensions"]["ui"]["developer_mode"], true);
         assert_eq!(prefs["profile"]["block_third_party_cookies"], true);
         assert_eq!(prefs["download"]["prompt_for_download"], false);
+        assert!(prefs.get("default_search_provider_data").is_none());
+        assert!(prefs.get("homepage").is_none());
+        assert!(prefs.get("homepage_is_newtabpage").is_none());
+        assert!(prefs.get("session").is_none());
+        assert_eq!(
+            show_home_button_reg_args(),
+            [
+                "add",
+                r"HKCU\Software\Policies\Chromium",
+                "/v",
+                "ShowHomeButton",
+                "/t",
+                "REG_DWORD",
+                "/d",
+                "1",
+                "/f",
+            ]
+        );
         assert_eq!(prefs["profile"]["block_third_party_cookies"], true);
         assert_eq!(
             local_state_overlay(true)["hardware_acceleration_mode_enabled"],
@@ -376,7 +444,7 @@ mod tests {
         std::fs::create_dir_all(&profile).unwrap();
         std::fs::write(
             profile.join("Preferences"),
-            r#"{"extensions":{"settings":{"abc":{"state":1,"path":"C:\\ext"}},"known_disabled":["abc"]},"homepage":"https://old.example"}"#,
+            r#"{"extensions":{"settings":{"abc":{"state":1,"path":"C:\\ext"}},"known_disabled":["abc"]},"homepage":"https://old.example","homepage_is_newtabpage":false,"default_search_provider_data":{"template_url_data":{"url":"https://old.example/?q={searchTerms}"}},"session":{"restore_on_startup":4,"startup_urls":["https://keep.example"]}}"#,
         )
         .unwrap();
         let launch = input(&dir);
@@ -394,6 +462,11 @@ mod tests {
         assert_eq!(prefs["extensions"]["settings"]["abc"]["path"], "C:\\ext");
         assert_eq!(prefs["extensions"]["known_disabled"][0], "abc");
         assert_eq!(prefs["https_only_mode_enabled"], true);
+        assert!(prefs.get("homepage").is_none());
+        assert!(prefs.get("homepage_is_newtabpage").is_none());
+        assert!(prefs.get("default_search_provider_data").is_none());
+        assert!(prefs["session"].get("restore_on_startup").is_none());
+        assert_eq!(prefs["session"]["startup_urls"][0], "https://keep.example");
         assert!(dir.join("policy.json").is_file());
         assert_eq!(
             serde_json::from_str::<Value>(
