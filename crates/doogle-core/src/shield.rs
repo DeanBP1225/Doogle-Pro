@@ -313,14 +313,62 @@ pub fn service_worker_name(version: &str) -> String {
     format!("background-{version}.js")
 }
 
+pub fn newtab_script_name(version: &str) -> String {
+    let version = version.trim().trim_start_matches('v');
+    format!("newtab-{version}.js")
+}
+
+/// Manifest V3 extension pages use `script-src 'self'`, so inline scripts and
+/// inline event attributes never run. Only `<script src="...">` is allowed.
+pub fn extension_html_csp_violations(html: &str) -> Vec<String> {
+    let lower = html.to_ascii_lowercase();
+    let mut violations = Vec::new();
+    let mut rest = lower.as_str();
+    while let Some(start) = rest.find("<script") {
+        let after = &rest[start + 7..];
+        let Some(tag_end) = after.find('>') else {
+            violations.push("unterminated script tag".into());
+            break;
+        };
+        let attrs = &after[..tag_end];
+        if !attrs.contains("src=") {
+            violations.push("inline script".into());
+        }
+        rest = &after[tag_end + 1..];
+    }
+    for attr in [
+        "onclick=",
+        "onsubmit=",
+        "onload=",
+        "onchange=",
+        "oninput=",
+        "onkeydown=",
+        "onkeyup=",
+        "onfocus=",
+        "onblur=",
+        "onerror=",
+    ] {
+        if lower.contains(attr) {
+            violations.push(format!("inline {attr} handler"));
+        }
+    }
+    violations
+}
+
 pub fn write_extension(dir: &Path, port: u16) -> Result<PathBuf, String> {
     let version = crate::VERSION;
     let worker = service_worker_name(version);
+    let newtab_script = newtab_script_name(version);
     fs::create_dir_all(dir).map_err(|err| err.to_string())?;
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with("background") && name.ends_with(".js") && name != worker {
+            let stale_worker =
+                name.starts_with("background") && name.ends_with(".js") && name != worker;
+            let stale_newtab = name.starts_with("newtab")
+                && name.ends_with(".js")
+                && name != newtab_script;
+            if stale_worker || stale_newtab {
                 let _ = fs::remove_file(entry.path());
             }
         }
@@ -705,12 +753,12 @@ button {{ border:0; border-radius:12px; background:var(--accent); color:#041016;
 a.tile {{ display:block; padding:14px; border-radius:12px; background:var(--panel); color:var(--text); text-decoration:none; border:1px solid #1e3a4c; }}
 .pills {{ display:flex; gap:8px; margin-top:28px; }}
 .pill {{ border:1px solid #1e3a4c; border-radius:999px; padding:6px 10px; color:var(--muted); font-size:13px; text-decoration:none; }}
-</style></head><body><main>
+</style></head><body data-port="{port}"><main>
 <div class="hero"><img src="{icon}" width="72" height="72" alt="Doogle Pro, a Blenheim Cavalier King Charles Spaniel"><div>
 <h1>Doogle Pro <span style="font-size:14px;color:var(--muted)">{version}</span></h1>
 <p id="tag" style="color:var(--muted)">DuckDuckGo</p>
 </div></div>
-<form id="search"><input id="q" placeholder="Search" autocomplete="off"><button type="submit">Search</button></form>
+<form id="search" action="http://127.0.0.1:{port}/search" method="get"><input id="q" name="q" placeholder="Search" autocomplete="off"><button type="submit">Search</button></form>
 <div class="tiles" id="tiles"></div>
 <div class="pills">
 <a class="pill" id="shield" href="http://127.0.0.1:{port}/">Privacy Shield</a>
@@ -719,47 +767,51 @@ a.tile {{ display:block; padding:14px; border-radius:12px; background:var(--pane
 <a class="pill" href="http://127.0.0.1:{port}/">Control Center</a>
 </div>
 </main>
-<script>
-const port = {port};
+<script src="{newtab_script}"></script></body></html>"##
+        ),
+    )
+    .map_err(|err| err.to_string())?;
+    fs::write(
+        dir.join(&newtab_script),
+        r##"const port = Number(document.body.dataset.port);
 const root = document.documentElement;
-fetch("http://127.0.0.1:" + port + "/api/theme/live").then(r => r.json()).then(theme => {{
+fetch("http://127.0.0.1:" + port + "/api/theme/live").then(r => r.json()).then(theme => {
   if (!theme) return;
   root.style.setProperty("--bg", theme.frame || "#0b1220");
   root.style.setProperty("--panel", theme.toolbar || "#121a2b");
   root.style.setProperty("--text", theme.text || "#e7f6ff");
   root.style.setProperty("--accent", theme.accent || "#5a8a96");
-}}).catch(() => {{}});
-fetch("http://127.0.0.1:" + port + "/api/speed-dial").then(r => r.json()).then(data => {{
+}).catch(() => {});
+fetch("http://127.0.0.1:" + port + "/api/speed-dial").then(r => r.json()).then(data => {
   const tiles = document.getElementById("tiles");
-  (data.tiles || []).forEach(tile => {{
+  (data.tiles || []).forEach(tile => {
     const a = document.createElement("a");
     a.className = "tile";
     a.href = tile.url;
     a.textContent = tile.title;
     tiles.appendChild(a);
-  }});
-}}).catch(() => {{}});
-fetch("http://127.0.0.1:" + port + "/api/updates/live").then(r => r.json()).then(update => {{
-  if (update && update.update_available) {{
+  });
+}).catch(() => {});
+fetch("http://127.0.0.1:" + port + "/api/updates/live").then(r => r.json()).then(update => {
+  if (update && update.update_available) {
     const pill = document.getElementById("update");
     pill.style.display = "inline-block";
     pill.textContent = "Update " + (update.latest_version || "") + " available";
-  }}
-}}).catch(() => {{}});
-fetch("http://127.0.0.1:" + port + "/api/search/live").then(r => r.json()).then(search => {{
+  }
+}).catch(() => {});
+fetch("http://127.0.0.1:" + port + "/api/search/live").then(r => r.json()).then(search => {
   if (search && search.label) document.getElementById("tag").textContent = search.label;
-}}).catch(() => {{}});
-fetch("http://127.0.0.1:" + port + "/api/status").then(r => r.json()).then(status => {{
+}).catch(() => {});
+fetch("http://127.0.0.1:" + port + "/api/status").then(r => r.json()).then(status => {
   document.getElementById("shield").textContent = "Privacy Shield on";
   document.getElementById("memory").textContent = "Memory Saver " + (status.memory_saver || "balanced");
-}}).catch(() => {{}});
-document.getElementById("search").addEventListener("submit", (event) => {{
+}).catch(() => {});
+document.getElementById("search").addEventListener("submit", (event) => {
   event.preventDefault();
   const q = document.getElementById("q").value;
   location.href = "http://127.0.0.1:" + port + "/search?q=" + encodeURIComponent(q);
-}});
-</script></body></html>"##
-        ),
+});
+"##,
     )
     .map_err(|err| err.to_string())?;
     Ok(dir.to_path_buf())
@@ -948,9 +1000,23 @@ mod tests {
         assert!(!content.contains("document.documentElement"));
         assert!(manifest.contains("newtab.html"));
         let newtab = fs::read_to_string(written.join("newtab.html")).unwrap();
-        assert!(newtab.contains("/search?q="));
+        let newtab_script = newtab_script_name(crate::VERSION);
+        assert!(newtab.contains(&format!(
+            r#"<form id="search" action="http://127.0.0.1:47331/search" method="get">"#
+        )));
+        assert!(newtab.contains(r#"name="q""#));
+        assert!(newtab.contains(&format!(r#"<script src="{newtab_script}"></script>"#)));
+        assert!(newtab.contains(r#"data-port="47331""#));
+        assert!(!newtab.contains("<script>"));
         assert!(newtab.contains("data:image/png;base64,"));
         assert!(newtab.contains(crate::VERSION));
+        let newtab_js = fs::read_to_string(written.join(&newtab_script)).unwrap();
+        assert!(newtab_js.contains("/search?q="));
+        assert!(newtab_js.contains("document.body.dataset.port"));
+        assert!(newtab_js.contains("/api/speed-dial"));
+        assert!(newtab_js.contains("/api/theme/live"));
+        assert!(written.join(&newtab_script).is_file());
+        assert!(!written.join("newtab.js").exists());
         let worker_name = service_worker_name(crate::VERSION);
         let background = fs::read_to_string(written.join(&worker_name)).unwrap();
         assert!(background.contains("pinned: true"));
@@ -991,5 +1057,27 @@ mod tests {
         assert_ne!(numeric, "1.0.0");
         let popup = fs::read_to_string(written.join("popup.html")).unwrap();
         assert!(popup.contains("About Doogle Pro"));
+        assert!(popup.contains(r#"<script src="popup.js"></script>"#));
+        assert!(extension_html_csp_violations(&newtab).is_empty());
+        assert!(extension_html_csp_violations(&popup).is_empty());
+        for entry in fs::read_dir(&written).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.ends_with(".html") {
+                let html = fs::read_to_string(entry.path()).unwrap();
+                assert!(
+                    extension_html_csp_violations(&html).is_empty(),
+                    "{name} has Manifest V3 CSP violations: {:?}",
+                    extension_html_csp_violations(&html)
+                );
+            }
+        }
+        assert_eq!(
+            extension_html_csp_violations("<script>alert(1)</script>"),
+            vec!["inline script".to_string()]
+        );
+        assert!(extension_html_csp_violations(r#"<button onclick="go()">"#)
+            .iter()
+            .any(|item| item.contains("onclick=")));
+        assert!(extension_html_csp_violations(r#"<script src="newtab.js"></script>"#).is_empty());
     }
 }
