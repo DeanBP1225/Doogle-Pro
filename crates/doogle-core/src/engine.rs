@@ -319,6 +319,7 @@ pub fn apply_pending(
 
     let chrome =
         find_chrome(&current_dir).ok_or_else(|| "chrome.exe disappeared after swap".to_string())?;
+    let _ = crate::peicon::repair_shrunk_resources(&chrome);
     match probe(&chrome) {
         Ok(()) => {
             let mut committed = load_state(engine_root)?;
@@ -406,6 +407,9 @@ pub fn recover_engine(
         }));
     }
     let chrome = find_chrome(&current_dir);
+    if let Some(path) = chrome.as_ref() {
+        let _ = crate::peicon::repair_shrunk_resources(path);
+    }
     match chrome.as_ref().map(|path| probe(path)) {
         Some(Ok(())) => {
             let mut committed = load_state(engine_root)?;

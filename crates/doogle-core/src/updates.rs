@@ -348,7 +348,10 @@ pub fn prepare_engine(
     probe: &dyn Fn(&Path) -> Result<(), String>,
 ) -> Result<EngineState, String> {
     let outcome = engine::apply_pending(&layout.engine_root(), in_use, probe)?;
-    if engine::current_chrome(&layout.engine_root()).is_some() {
+    if let Some(chrome) = engine::current_chrome(&layout.engine_root()) {
+        if !in_use {
+            let _ = crate::peicon::repair_shrunk_resources(&chrome);
+        }
         let _ = outcome;
         return engine::load_state(&layout.engine_root());
     }
