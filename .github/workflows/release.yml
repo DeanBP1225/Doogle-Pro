@@ -37,7 +37,7 @@ jobs:
             $tag = "v" + $match.Matches[0].Groups[1].Value
           }
           if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$') {
-            throw "Release tag must look like v1.0.1 or v1.0.5-rc1 (got $tag)"
+            throw "Release tag must look like v1.0.1 or v1.0.6-rc1 (got $tag)"
           }
           $version = $tag.Substring(1)
           $prerelease = if ($version -match '-') { "true" } else { "false" }
@@ -103,10 +103,11 @@ jobs:
 
             Doogle Pro is a free, open-source, unsigned Windows program, so Windows Defender SmartScreen may say "Windows protected your PC" the first time you open it. Choose **More info → Run anyway**, and you can verify the zips with `SHA256SUMS.txt`.
 
-            ## What's new in 1.0.5
+            ## What's new in 1.0.6
 
-            - The New Tab search box searches when you press Enter. Chromium was blocking the page's inline script, so the box cleared and stayed on New Tab.
-            - New Tab speed dial, theme colors, search label, and update notice load from an external script that Manifest V3 allows.
+            - Chromium security update: Ungoogled Chromium `159.0.8154.58-1.1` to `159.0.8154.112-1.1`, with 252 security fixes including 23 Critical.
+            - Chromium updates now install. The icon patch no longer shrinks the `.rsrc` section, and Doogle Pro repairs builds that an earlier version already staged.
+            - Update from inside the browser: open Control Center at `http://127.0.0.1:47331/`, choose **Check for Updates**, then **Download and install update**. About also shows whether a Chromium update is downloaded, failed, or waiting for the next start.
           files: |
             dist/DooglePro-Installer-*-windows-x64.zip
             dist/DooglePro-Portable-*-windows-x64.zip

@@ -115,11 +115,12 @@
           <div>
             <p id="about-app">Doogle Pro</p>
             <p class="sub" id="about-engine">Chromium</p>
+            <p class="sub" id="about-engine-note"></p>
           </div>
         </div>
         <div class="row">
           <button class="primary" id="about-check" type="button">Check for Updates</button>
-          <button id="about-install" type="button">Download and install</button>
+          <button id="about-install" type="button">Download and install update</button>
           <a class="pill" href="https://github.com/DeanBP1225/Doogle-Pro/releases">GitHub Releases</a>
         </div>
         <p class="sub" id="about-update">Up to date, an available update, or an error shows here.</p>
@@ -183,7 +184,7 @@
         <div class="row">
           <button id="save-repo" type="button">Save update settings</button>
           <button class="primary" id="check" type="button">Check for updates</button>
-          <button class="primary" id="install" type="button">Download and install</button>
+          <button class="primary" id="install" type="button">Download and install update</button>
         </div>
       </section>
       <section style="margin-top:14px">
@@ -300,6 +301,14 @@
       document.getElementById("pill-app").textContent = "Doogle Pro " + status.app.version + " " + status.app.channel;
       document.getElementById("about-app").textContent = "Doogle Pro " + status.app.version;
       document.getElementById("about-engine").textContent = (status.engine && status.engine.label) || "Chromium not installed yet";
+      const engineNote = document.getElementById("about-engine-note");
+      if (status.engine && status.engine.pending) {
+        engineNote.textContent = "Ungoogled Chromium " + status.engine.pending + " is downloaded. It installs the next time Doogle Pro starts.";
+      } else if (status.engine && status.engine.last_failure) {
+        engineNote.textContent = "The last Chromium update did not install: " + status.engine.last_failure;
+      } else {
+        engineNote.textContent = "Chromium security updates download in the background and install on the next start.";
+      }
       document.getElementById("clear-feed").checked = !!status.clear_feed;
       const engine = status.engine.current ? status.engine.current : "not installed";
       const pending = status.engine.pending ? " · staged " + status.engine.pending : "";

@@ -1439,7 +1439,10 @@ mod tests {
         assert!(html.contains("data:image/png;base64,"));
         assert!(html.contains("default-src 'none'"));
         assert!(html.contains("No Google services"));
-        assert!(text.contains("1.0.5"));
+        assert!(html.contains("about-engine-note"));
+        assert!(html.contains("Download and install update"));
+        assert!(html.contains("It installs the next time Doogle Pro starts."));
+        assert!(text.contains("1.0.6"));
         let welcome = center.handle(&request("GET", "/welcome", None, ""), true);
         let welcome_html = String::from_utf8(welcome.body).unwrap();
         assert!(welcome_html.contains("Pick your theme"));
@@ -1456,7 +1459,7 @@ mod tests {
         assert!(launcher_banner(47331).contains("DuckDuckGo"));
         assert!(!launcher_banner(47331).contains("Leave this window open"));
         assert!(launcher_banner(47331).contains("background"));
-        assert!(launcher_banner(47331).contains("1.0.5"));
+        assert!(launcher_banner(47331).contains("1.0.6"));
         assert!(host_is_loopback("127.0.0.1:47331"));
         assert!(!host_is_loopback("example.com"));
     }

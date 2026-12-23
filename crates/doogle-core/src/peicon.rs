@@ -449,7 +449,9 @@ fn splice_section(
     if raw_ptr + old_raw > pe.len() {
         return Err("resource section is truncated".into());
     }
-    let growth = new_raw as isize - old_raw as isize;
+    let shrinks = new_raw < old_raw || (new_rsrc.len() as u32) < section.virtual_size;
+    let kept_raw = if shrinks { old_raw } else { new_raw };
+    let growth = kept_raw as isize - old_raw as isize;
     if growth > 0 {
         let extra = growth as usize;
         pe.splice(
@@ -463,30 +465,80 @@ fn splice_section(
         }
     }
     pe[raw_ptr..raw_ptr + new_rsrc.len()].copy_from_slice(new_rsrc);
-    let clear_end = raw_ptr + new_raw.min(old_raw.max(new_raw));
-    if clear_end > raw_ptr + new_rsrc.len() && clear_end <= pe.len() {
+    let clear_end = (raw_ptr + kept_raw).min(pe.len());
+    if clear_end > raw_ptr + new_rsrc.len() {
         for byte in &mut pe[raw_ptr + new_rsrc.len()..clear_end] {
             *byte = 0;
         }
     }
     let header = section.header_offset;
-    pe[header + 8..header + 12].copy_from_slice(&(new_rsrc.len() as u32).to_le_bytes());
-    pe[header + 16..header + 20].copy_from_slice(&(new_raw as u32).to_le_bytes());
-    let optional = layout.pe_offset + 24;
-    let size_of_image_off = optional + 56;
-    let last = layout.sections.last().unwrap();
-    let end = if index + 1 == layout.sections.len() {
-        section.virtual_address + align_up(new_rsrc.len(), layout.section_alignment as usize) as u32
-    } else {
-        last.virtual_address
-            + align_up(
-                last.virtual_size as usize,
-                layout.section_alignment as usize,
-            ) as u32
-    };
-    pe[size_of_image_off..size_of_image_off + 4].copy_from_slice(&end.to_le_bytes());
+    if !shrinks {
+        pe[header + 8..header + 12].copy_from_slice(&(new_rsrc.len() as u32).to_le_bytes());
+        pe[header + 16..header + 20].copy_from_slice(&(new_raw as u32).to_le_bytes());
+        let optional = layout.pe_offset + 24;
+        let size_of_image_off = optional + 56;
+        let last = layout.sections.last().unwrap();
+        let end = if index + 1 == layout.sections.len() {
+            section.virtual_address
+                + align_up(new_rsrc.len(), layout.section_alignment as usize) as u32
+        } else {
+            last.virtual_address
+                + align_up(
+                    last.virtual_size as usize,
+                    layout.section_alignment as usize,
+                ) as u32
+        };
+        pe[size_of_image_off..size_of_image_off + 4].copy_from_slice(&end.to_le_bytes());
+    }
     let _ = layout.is_pe32_plus;
     Ok(())
+}
+
+/// Restore `.rsrc` sizes after 1.0.5 or earlier shrank them below the PE
+/// resource directory. Windows rejects that executable as not a Win32 app.
+pub fn repair_shrunk_resources(path: &Path) -> Result<bool, String> {
+    let mut pe = fs::read(path).map_err(|err| err.to_string())?;
+    if pe.len() < 64 || &pe[0..2] != b"MZ" {
+        return Ok(false);
+    }
+    let layout = parse_layout(&pe)?;
+    let Some(index) = layout
+        .sections
+        .iter()
+        .position(|section| section.name == ".rsrc")
+    else {
+        return Ok(false);
+    };
+    let section = layout.sections[index].clone();
+    let (dir_rva, dir_size) = resource_directory(&pe, &layout)?;
+    if dir_rva != section.virtual_address || dir_size == 0 || section.virtual_size >= dir_size {
+        return Ok(false);
+    }
+    let header = section.header_offset;
+    pe[header + 8..header + 12].copy_from_slice(&dir_size.to_le_bytes());
+    let mut raw = align_up(dir_size as usize, layout.file_alignment as usize) as u32;
+    if let Some(next) = layout.sections.get(index + 1) {
+        if next.raw_ptr > section.raw_ptr {
+            raw = raw.min(next.raw_ptr - section.raw_ptr);
+        }
+    }
+    let eof_room = (pe.len() as u32).saturating_sub(section.raw_ptr);
+    raw = raw.min(eof_room);
+    pe[header + 16..header + 20].copy_from_slice(&raw.to_le_bytes());
+    fs::write(path, &pe).map_err(|err| err.to_string())?;
+    Ok(true)
+}
+
+fn resource_directory(pe: &[u8], layout: &Layout) -> Result<(u32, u32), String> {
+    let optional = layout.pe_offset + 24;
+    let directory = optional + if layout.is_pe32_plus { 112 } else { 96 };
+    let entry = directory + 2 * 8;
+    if entry + 8 > pe.len() {
+        return Err("resource directory entry is truncated".into());
+    }
+    let rva = u32::from_le_bytes(pe[entry..entry + 4].try_into().unwrap());
+    let size = u32::from_le_bytes(pe[entry + 4..entry + 8].try_into().unwrap());
+    Ok((rva, size))
 }
 
 pub fn icon_group_mentions(pe: &[u8], needle: &[u8]) -> bool {
@@ -509,22 +561,37 @@ mod tests {
     }
 
     fn tiny_icon(marker: u8) -> Vec<u8> {
-        let mut dib = vec![0u8; 40 + 16 * 16 * 4 + 16 * 4];
+        sized_icon(marker, 16)
+    }
+
+    fn sized_icon(marker: u8, edge: u8) -> Vec<u8> {
+        let edge = edge as usize;
+        let mut dib = vec![0u8; 40 + edge * edge * 4 + edge * 4];
         dib[0..4].copy_from_slice(&40u32.to_le_bytes());
-        dib[4..8].copy_from_slice(&16i32.to_le_bytes());
-        dib[8..12].copy_from_slice(&32i32.to_le_bytes());
+        dib[4..8].copy_from_slice(&(edge as i32).to_le_bytes());
+        dib[8..12].copy_from_slice(&((edge * 2) as i32).to_le_bytes());
         dib[12..14].copy_from_slice(&1u16.to_le_bytes());
         dib[14..16].copy_from_slice(&32u16.to_le_bytes());
-        for pixel in dib[40..40 + 64].chunks_mut(4) {
+        for pixel in dib[40..40 + 64.min(edge * edge * 4)].chunks_mut(4) {
             pixel[0] = marker;
             pixel[3] = 255;
         }
         let mut ico = vec![0, 0, 1, 0, 1, 0];
-        ico.extend_from_slice(&[16, 16, 0, 0, 1, 0, 32, 0]);
+        ico.extend_from_slice(&[edge as u8, edge as u8, 0, 0, 1, 0, 32, 0]);
         ico.extend_from_slice(&(dib.len() as u32).to_le_bytes());
         ico.extend_from_slice(&22u32.to_le_bytes());
         ico.extend_from_slice(&dib);
         ico
+    }
+
+    fn rsrc_sizes(pe: &[u8]) -> (u32, u32) {
+        let layout = parse_layout(pe).unwrap();
+        let section = layout
+            .sections
+            .iter()
+            .find(|section| section.name == ".rsrc")
+            .unwrap();
+        (section.virtual_size, section.raw_size)
     }
 
     fn pe_with_icon(ico: &[u8]) -> Vec<u8> {
@@ -571,6 +638,48 @@ mod tests {
         assert!(icon_group_mentions(&pe, &[0x5A, 0, 0, 255]));
         assert!(!icon_group_mentions(&pe, &[0x11, 0, 0, 255]));
         assert_eq!(&pe[pe.len() - 4..], &[0xAB, 0xAB, 0xAB, 0xAB]);
+    }
+
+    #[test]
+    fn smaller_icon_does_not_shrink_the_resource_section() {
+        let old = sized_icon(0x11, 48);
+        let new = sized_icon(0x5A, 16);
+        let mut pe = pe_with_icon(&old);
+        let before = rsrc_sizes(&pe);
+        patch_pe_bytes(&mut pe, &new).unwrap();
+        let after = rsrc_sizes(&pe);
+        assert_eq!(after, before);
+        assert!(icon_group_mentions(&pe, &[0x5A, 0, 0, 255]));
+        assert_eq!(&pe[pe.len() - 4..], &[0xAB, 0xAB, 0xAB, 0xAB]);
+    }
+
+    #[test]
+    fn repair_restores_a_resource_section_shrunk_by_an_older_patch() {
+        let dir = crate::util::test_dir("peicon-repair");
+        let path = dir.join("chrome.exe");
+        let mut pe = pe_with_icon(&sized_icon(0x22, 32));
+        let layout = parse_layout(&pe).unwrap();
+        let section = layout
+            .sections
+            .iter()
+            .find(|section| section.name == ".rsrc")
+            .unwrap()
+            .clone();
+        let (_, dir_size) = resource_directory(&pe, &layout).unwrap();
+        assert!(dir_size > 16);
+        let header = section.header_offset;
+        pe[header + 8..header + 12].copy_from_slice(&16u32.to_le_bytes());
+        pe[header + 16..header + 20].copy_from_slice(&16u32.to_le_bytes());
+        std::fs::write(&path, &pe).unwrap();
+        assert!(repair_shrunk_resources(&path).unwrap());
+        let repaired = std::fs::read(&path).unwrap();
+        let (virtual_size, raw_size) = rsrc_sizes(&repaired);
+        assert_eq!(virtual_size, dir_size);
+        assert_eq!(
+            raw_size,
+            align_up(dir_size as usize, layout.file_alignment as usize) as u32
+        );
+        assert!(!repair_shrunk_resources(&path).unwrap());
     }
 
     #[test]
