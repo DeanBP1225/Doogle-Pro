@@ -679,6 +679,8 @@ h1{font-size:14px;margin:0 0 8px}
 <p id="about-app">Doogle Pro</p>
 <p id="about-engine">Chromium</p>
 <button id="about" type="button">Check for updates</button>
+<button id="control" class="ghost" type="button">Open Control Center</button>
+<button id="install-update" type="button" hidden>Download and install update</button>
 </section>
 <button id="keep">Keep me signed in on this site</button>
 <button id="pin" class="ghost">Permanently pin this tab</button>
@@ -705,16 +707,40 @@ async function loadAbout() {{
     document.getElementById("about-app").textContent = "Doogle Pro " + appVersion;
   }}
 }}
+function showInstall(available) {{
+  document.getElementById("install-update").hidden = !available;
+}}
+async function refreshUpdate() {{
+  try {{
+    const live = await (await fetch("http://127.0.0.1:" + port + "/api/updates/live")).json();
+    showInstall(!!(live && live.update_available));
+  }} catch (err) {{
+    showInstall(false);
+  }}
+}}
 document.getElementById("about").onclick = async () => {{
   document.getElementById("status").textContent = "Checking for updates…";
   try {{
     const data = await (await post("/api/updates/check", {{}})).json();
     const summary = data.summary || (data.update_available ? "Update available." : "Doogle Pro is up to date.");
     document.getElementById("status").textContent = summary;
+    showInstall(!!data.update_available);
   }} catch (err) {{
     document.getElementById("status").textContent = "Could not check for updates.";
   }}
   chrome.tabs.create({{url: "http://127.0.0.1:" + port + "/#about"}});
+}};
+document.getElementById("control").onclick = () => {{
+  chrome.tabs.create({{url: "http://127.0.0.1:" + port + "/#about"}});
+}};
+document.getElementById("install-update").onclick = async () => {{
+  document.getElementById("status").textContent = "Downloading the update…";
+  try {{
+    const data = await (await post("/api/updates/install", {{}})).json();
+    document.getElementById("status").textContent = data.message || (data.ok ? "Downloading the update. Setup opens when it is ready." : (data.error || "Could not start the update."));
+  }} catch (err) {{
+    document.getElementById("status").textContent = "Could not start the update.";
+  }}
 }};
 document.getElementById("keep").onclick = async () => {{
   const [tab] = await chrome.tabs.query({{active: true, currentWindow: true}});
@@ -728,6 +754,7 @@ document.getElementById("pin").onclick = async () => {{
   document.getElementById("status").textContent = "Pinned permanently";
 }};
 loadAbout();
+refreshUpdate();
 "#
         ),
     )
@@ -763,7 +790,7 @@ a.tile {{ display:block; padding:14px; border-radius:12px; background:var(--pane
 <div class="pills">
 <a class="pill" id="shield" href="http://127.0.0.1:{port}/">Privacy Shield</a>
 <a class="pill" id="memory" href="http://127.0.0.1:{port}/">Memory Saver</a>
-<a class="pill" id="update" href="http://127.0.0.1:{port}/" style="display:none">Update available</a>
+<a class="pill" id="update" href="http://127.0.0.1:{port}/#about">Check for Updates</a>
 <a class="pill" href="http://127.0.0.1:{port}/">Control Center</a>
 </div>
 </main>
@@ -795,8 +822,9 @@ fetch("http://127.0.0.1:" + port + "/api/speed-dial").then(r => r.json()).then(d
 fetch("http://127.0.0.1:" + port + "/api/updates/live").then(r => r.json()).then(update => {
   if (update && update.update_available) {
     const pill = document.getElementById("update");
-    pill.style.display = "inline-block";
-    pill.textContent = "Update " + (update.latest_version || "") + " available";
+    pill.textContent = "Update available";
+    pill.style.borderColor = "var(--accent)";
+    pill.style.color = "var(--accent)";
   }
 }).catch(() => {});
 fetch("http://127.0.0.1:" + port + "/api/search/live").then(r => r.json()).then(search => {
@@ -1010,11 +1038,18 @@ mod tests {
         assert!(!newtab.contains("<script>"));
         assert!(newtab.contains("data:image/png;base64,"));
         assert!(newtab.contains(crate::VERSION));
+        assert!(newtab.contains(
+            r#"<a class="pill" id="update" href="http://127.0.0.1:47331/#about">Check for Updates</a>"#
+        ));
+        assert!(!newtab.contains(r#"id="update" href="http://127.0.0.1:47331/" style="display:none""#));
         let newtab_js = fs::read_to_string(written.join(&newtab_script)).unwrap();
         assert!(newtab_js.contains("/search?q="));
         assert!(newtab_js.contains("document.body.dataset.port"));
         assert!(newtab_js.contains("/api/speed-dial"));
         assert!(newtab_js.contains("/api/theme/live"));
+        assert!(newtab_js.contains("/api/updates/live"));
+        assert!(newtab_js.contains("Update available"));
+        assert!(newtab_js.contains("var(--accent)"));
         assert!(written.join(&newtab_script).is_file());
         assert!(!written.join("newtab.js").exists());
         let worker_name = service_worker_name(crate::VERSION);
@@ -1058,6 +1093,14 @@ mod tests {
         let popup = fs::read_to_string(written.join("popup.html")).unwrap();
         assert!(popup.contains("About Doogle Pro"));
         assert!(popup.contains(r#"<script src="popup.js"></script>"#));
+        assert!(popup.contains("Check for updates"));
+        assert!(popup.contains("Open Control Center"));
+        assert!(popup.contains("Download and install update"));
+        let popup_js = fs::read_to_string(written.join("popup.js")).unwrap();
+        assert!(popup_js.contains("/api/updates/check"));
+        assert!(popup_js.contains("/api/updates/install"));
+        assert!(popup_js.contains("/api/updates/live"));
+        assert!(popup_js.contains("/#about"));
         assert!(extension_html_csp_violations(&newtab).is_empty());
         assert!(extension_html_csp_violations(&popup).is_empty());
         for entry in fs::read_dir(&written).unwrap().flatten() {

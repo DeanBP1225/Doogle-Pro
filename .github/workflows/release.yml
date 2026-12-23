@@ -107,7 +107,7 @@ jobs:
 
             - Chromium security update: Ungoogled Chromium `159.0.8154.58-1.1` to `159.0.8154.112-1.1`, with 252 security fixes including 23 Critical.
             - Chromium updates now install. The icon patch no longer shrinks the `.rsrc` section, and Doogle Pro repairs builds that an earlier version already staged.
-            - Update from inside the browser: open Control Center at `http://127.0.0.1:47331/`, choose **Check for Updates**, then **Download and install update**. About also shows whether a Chromium update is downloaded, failed, or waiting for the next start.
+            - Update from inside the browser: New Tab has a **Check for Updates** link, and the toolbar icon can open Control Center or **Download and install update**. About also shows whether a Chromium update is downloaded, failed, or waiting for the next start.
           files: |
             dist/DooglePro-Installer-*-windows-x64.zip
             dist/DooglePro-Portable-*-windows-x64.zip

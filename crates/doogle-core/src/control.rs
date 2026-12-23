@@ -256,6 +256,12 @@ impl ControlCenter {
         if request.path == "/api/updates/live" && request.method == "GET" {
             return self.update_live();
         }
+        if request.path == "/api/updates/check" && request.method == "POST" {
+            return self.post_updates();
+        }
+        if request.path == "/api/updates/install" && request.method == "POST" {
+            return self.post_install();
+        }
         if request.path == "/api/privacy/welcome-guard" && request.method == "GET" {
             return self.welcome_guard_response();
         }
@@ -366,6 +372,7 @@ impl ControlCenter {
                 "last_failure": state.last_failure,
                 "last_good": state.last_good_version
             },
+            "update_available": self.cached_update_available(),
             "search": {
                 "searxng_url": self.settings.searxng_url,
                 "engine": self.settings.search_engine,
@@ -786,6 +793,14 @@ impl ControlCenter {
             "total": job.total,
             "message": job.message
         }))
+    }
+
+    fn cached_update_available(&self) -> bool {
+        let path = self.layout.updates_root().join("github-latest.json");
+        crate::util::read_json_or_empty(&path)
+            .ok()
+            .and_then(|value| value.get("update_available").and_then(Value::as_bool))
+            .unwrap_or(false)
     }
 
     fn update_live(&self) -> Response {
