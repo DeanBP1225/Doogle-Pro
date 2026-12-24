@@ -1,13 +1,39 @@
 {
   "manifest_version": 3,
-  "name": "Clear Feed",
-  "version": "1.0.0",
-  "description": "Hides sponsored posts, Suggested for you posts, and the sponsored box in the Facebook feed. It collects no data and makes no network requests.",
+  "name": "Clear Feed – Hide Promoted Posts",
+  "short_name": "Clear Feed",
+  "version": "1.6.2",
+  "description": "Hides sponsored and \"Suggested for you\" posts, the sponsored sidebar, and non-local Marketplace listings. No data collected.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Clear Feed",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "permissions": [
+    "storage"
+  ],
   "content_scripts": [
     {
-      "matches": ["*://*.facebook.com/*"],
-      "js": ["content.js"],
-      "run_at": "document_idle"
+      "matches": [
+        "https://www.facebook.com/*",
+        "https://web.facebook.com/*"
+      ],
+      "js": [
+        "marketplace-local.js",
+        "content.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
     }
-  ]
+  ],
+  "minimum_chrome_version": "102"
 }
