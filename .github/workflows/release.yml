@@ -37,7 +37,7 @@ jobs:
             $tag = "v" + $match.Matches[0].Groups[1].Value
           }
           if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$') {
-            throw "Release tag must look like v1.0.1 or v1.0.6-rc1 (got $tag)"
+            throw "Release tag must look like v1.0.1 or v1.0.7-rc1 (got $tag)"
           }
           $version = $tag.Substring(1)
           $prerelease = if ($version -match '-') { "true" } else { "false" }
@@ -103,11 +103,10 @@ jobs:
 
             Doogle Pro is a free, open-source, unsigned Windows program, so Windows Defender SmartScreen may say "Windows protected your PC" the first time you open it. Choose **More info → Run anyway**, and you can verify the zips with `SHA256SUMS.txt`.
 
-            ## What's new in 1.0.6
+            ## What's new in 1.0.7
 
-            - Chromium security update: Ungoogled Chromium `159.0.8154.58-1.1` to `159.0.8154.112-1.1`, with 252 security fixes including 23 Critical.
-            - Chromium updates now install. The icon patch no longer shrinks the `.rsrc` section, and Doogle Pro repairs builds that an earlier version already staged.
-            - Update from inside the browser: New Tab has a **Check for Updates** link, and the toolbar icon can open Control Center or **Download and install update**. About also shows whether a Chromium update is downloaded, failed, or waiting for the next start.
+            - Bundled Clear Feed is updated to 1.6.2. It still stays off until you turn it on in setup or Control Center.
+            - When you opt in, Clear Feed hides sponsored posts, "Suggested for you" posts, the sponsored box, and non-local Marketplace listings. It collects no data and makes no network requests.
           files: |
             dist/DooglePro-Installer-*-windows-x64.zip
             dist/DooglePro-Portable-*-windows-x64.zip

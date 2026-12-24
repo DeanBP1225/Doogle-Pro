@@ -1,0 +1,29 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Clear Feed</title><link rel="stylesheet" href="popup.css"></head>
+<body>
+  <header><img src="icons/icon48.png" alt=""><h1>Clear Feed</h1>
+    <label class="switch" title="Turn Clear Feed on or off"><input type="checkbox" id="enabled"><span></span></label></header>
+  <section class="counts">
+    <div><b id="sessAds">–</b><small>sponsored hidden<br>on this tab</small></div>
+    <div><b id="totalAds">–</b><small>sponsored hidden<br>in total</small></div>
+  </section>
+  <p id="tabNote" class="note"></p>
+  <section class="opts">
+    <label><input type="checkbox" id="hideSuggested"> Hide "Suggested for you" posts <em id="sessSugg"></em></label>
+    <label><input type="checkbox" id="hideRail"> Hide the sponsored box in the right column <em id="sessRail"></em></label>
+    <label><input type="checkbox" id="hideMarketplaceShipped"> Marketplace: local listings only <em id="sessMarketplace"></em></label>
+    <label class="states">Also keep these states
+      <input type="text" id="marketplaceAllowedStates" placeholder="Auto from your Marketplace location" autocomplete="off" spellcheck="false">
+    </label>
+    <p class="note">Leave blank to keep the state of your Marketplace location. Add neighbours if you live near a state line, e.g. WI, MN.</p>
+  </section>
+  <details><summary>Troubleshooting</summary>
+    <label><input type="checkbox" id="debug"> Log what is hidden to the page console (F12)</label>
+    <button id="report">Copy diagnostic report</button>
+    <p class="note">The report describes the posts currently on screen (names and label markup). It is only copied to your clipboard, never sent anywhere. Paste it into a support email if you want help.</p>
+    <p id="reportMsg" class="note"></p>
+    <button id="resetTotal">Reset total counter</button>
+  </details>
+  <footer><span>v1.6.2 · runs locally, collects no data</span><a id="support" target="_blank" rel="noopener" hidden title="Optional tip via PayPal">Support ☕ (PayPal)</a></footer>
+  <script src="popup.js"></script>
+</body></html>
